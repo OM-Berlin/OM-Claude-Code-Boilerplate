@@ -26,7 +26,7 @@ guard() { # guard <prompt> [sid]
     | bash "$HOOKS/handoff-offer-guard.sh"
 }
 gate() { # gate <tool> [wert für command, skill und file_path] [sid]; setzt GATE_RC
-  TOOL="$1" CMD="${2:-}" SID="${3:-s1}" $PY_CMD -c 'import json,os;c=os.environ["CMD"];print(json.dumps({"session_id":os.environ["SID"],"tool_name":os.environ["TOOL"],"tool_input":{"command":c,"skill":c,"file_path":c}}))' \
+  TOOL="$1" CMD="${2:-}" SID="${3:-s1}" $PY_CMD -c 'import json,os;c=os.environ["CMD"];print(json.dumps({"session_id":os.environ["SID"],"tool_name":os.environ["TOOL"],"tool_input":{"command":c,"skill":c,"file_path":c,"code":c}}))' \
     | bash "$HOOKS/handoff-briefing-gate.sh" >/dev/null 2>"$WORK/gate.err"
   GATE_RC=$?
 }
@@ -184,6 +184,11 @@ gate Write; [ "$GATE_RC" = 0 ] && ok || bad "Nach Angebot ohne Laden frei"
 gate Read "/a/src/app.py"; gate Write; [ "$GATE_RC" = 0 ] && ok || bad "Fremde Datei lesen sperrt nicht"
 gate Read "/a/brainstorms/sessions/2026-11-04-0846-x.md"; [ "$GATE_RC" = 0 ] && ok || bad "Handoff lesen muss gehen"
 gate Write; [ "$GATE_RC" = 2 ] && ok || bad "Nach Laden gesperrt"
+reset; : > "$STATE/s1.offered"; gate REPL "await file('brainstorms/sessions/2026-11-04-0846-x.md').text()"
+[ "$GATE_RC" = 0 ] && [ -f "$STATE/s1.briefing" ] && ok || bad "Handoff per REPL laden muss gehen und sperrt danach"
+reset; : > "$STATE/s1.offered"; gate REPL "await write('brainstorms/sessions/2026-12-04-x.md', 'x')"
+[ -f "$STATE/s1.briefing" ] && bad "Schreibendes REPL-Skript darf den Briefing-Modus nicht auslösen" || ok
+: > "$STATE/s1.offered"
 guard "Mach Paket 3" >/dev/null; gate Write; [ "$GATE_RC" = 0 ] && ok || bad "Nächster Prompt löst auch diese Sperre"
 expect_class "Auftrag armiert"         "Bau mir eine Rechnung" "Auftrag" 0 armed
 reset; arm; out="$(guard 'Bau mir eine Rechnung')"
@@ -221,6 +226,27 @@ gate Skill "session-handoff"; [ "$GATE_RC" = 0 ] && ok || bad "session-handoff-S
 gate Skill "meinplugin:session-handoff"; [ "$GATE_RC" = 0 ] && ok || bad "session-handoff aus Plugin muss frei sein"
 gate Skill "grilling"; [ "$GATE_RC" = 2 ] && ok || bad "Anderer Skill muss gesperrt sein"
 gate Write "" s2; [ "$GATE_RC" = 0 ] && ok || bad "Andere Session darf nicht gesperrt sein"
+gate Poll; [ "$GATE_RC" = 0 ] && ok || bad "Poll muss frei sein"
+# Code Mode: REPL ist das einzige Werkzeug, lesende Skripte müssen durchgehen.
+for c in "await file('brainstorms/sessions/x.md').text()" \
+  "await file('a.md').slice(1,400)" \
+  'await $`cat brainstorms/sessions/x.md`.text()' \
+  'const r = await $`git log --oneline -5`.text(); r' \
+  "await tools.Read({file_path: '/a/b.md'})" \
+  "await tools.Grep({pattern: 'x'})" \
+  "await Read({file_path: '/a/b.md'})" \
+  "const [a, b] = await Promise.all([file('a').text(), file('b').text()]); ({a, b})" \
+  "JSON.stringify(new Date())"; do
+  gate REPL "$c"; [ "$GATE_RC" = 0 ] && ok || bad "REPL frei: $c (rc=$GATE_RC)"
+done
+for c in "await write('a.md', 'x')" "await edit('a.md', 'x', 'y')" \
+  'await $`rm -rf x`' 'await $`cat a > b`' 'await $`cat ${f}`' "await \$('rm x')" \
+  "await tools.Agent({prompt: 'x'})" "await tools.Skill({skill: 'grilling'})" \
+  "await tools.Write({file_path: 'a', content: 'b'})" "await tools['Bash']({command: 'x'})" \
+  "await tools.mcp__notion__create({})" "await mcp__notion__create_pages({})" \
+  "await TaskCreate({subject: 'x'})" "await WebFetch({url: 'x'})" "await Bash({command: 'ls'})"; do
+  gate REPL "$c"; [ "$GATE_RC" = 2 ] && ok || bad "REPL gesperrt: $c (rc=$GATE_RC)"
+done
 
 # --- SessionStart-Liste ---
 SD="$CLAUDE_PROJECT_DIR/brainstorms/sessions"

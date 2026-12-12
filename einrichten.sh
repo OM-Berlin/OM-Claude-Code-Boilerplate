@@ -10,10 +10,15 @@
 #   3. Git beginnt eine eigene Geschichte für dieses Projekt (erster Commit)
 #   4. es wird geprüft, dass .env.local nie hochgeladen wird
 #   5. die Hooks werden mit ihren Tests geprüft (wenn Python 3 da ist)
+#   6. die Basis-Skills werden geprüft (Claude Code und Codex, Profil kunde). Fehlen sie in
+#      Codex, fragt das Skript, ob es sie dort installieren soll (Antwort aus dem Terminal;
+#      ohne Terminal oder bei "n" nennt es nur den Befehl)
 #   Danach prüft das Skript noch, ob Ihr Claude Code neu genug für die Skills von
 #   Matt Pocock ist (ab 2.1.324), und warnt sonst; abgebrochen wird deshalb nicht.
 #
-# Globale Einstellungen auf Ihrem Rechner fasst das Skript nicht an.
+# Globale Einstellungen auf Ihrem Rechner fasst das Skript nicht an, außer Sie antworten bei
+# Schritt 6 mit "j": Dann trägt es die Skills in Ihre Codex-Einstellungen im Benutzerordner ein.
+# Tests: bash .claude/hooks/tests/test-einrichten.sh
 # Läuft gefahrlos mehrfach: Vorhandenes wird nicht überschrieben.
 # =========================================================================
 set -uo pipefail
@@ -23,19 +28,19 @@ echo "Projekt einrichten in: $(pwd)"
 
 # 1. .env.local
 if [ -f .env.local ]; then
-  echo "  [1/5] .env.local ist schon da und bleibt unverändert."
+  echo "  [1/6] .env.local ist schon da und bleibt unverändert."
 else
   cp .env.example .env.local
-  echo "  [1/5] .env.local angelegt. Echte Schlüssel tragen Sie nur dort ein."
+  echo "  [1/6] .env.local angelegt. Echte Schlüssel tragen Sie nur dort ein."
 fi
 
 # 2. Hooks ausführbar
 chmod +x .claude/hooks/*.sh .claude/hooks/tests/*.sh 2>/dev/null
-echo "  [2/5] Hook-Skripte sind ausführbar."
+echo "  [2/6] Hook-Skripte sind ausführbar."
 
 # 3. Eigene Git-Geschichte
 if ! command -v git >/dev/null 2>&1; then
-  echo "  [3/5] Git fehlt. Bitte Git installieren und das Skript noch einmal starten."
+  echo "  [3/6] Git fehlt. Bitte Git installieren und das Skript noch einmal starten."
   exit 1
 fi
 first_commit() {
@@ -44,9 +49,9 @@ first_commit() {
   # ohne sie aufnehmen. Hier bekommen sie sie ausdrücklich, auf jedem Rechner gleich.
   git add --chmod=+x -- '*.sh' 2>/dev/null
   if git commit -q -m "chore: Projekt aus dem Startpaket angelegt" 2>/dev/null; then
-    echo "  [3/5] $1, erster Commit gemacht."
+    echo "  [3/6] $1, erster Commit gemacht."
   else
-    echo "  [3/5] $1. Den ersten Commit hat Git abgelehnt, meist weil Git Ihren Namen"
+    echo "  [3/6] $1. Den ersten Commit hat Git abgelehnt, meist weil Git Ihren Namen"
     echo "        noch nicht kennt. Nicht schlimm: Bitten Sie später Claude, Git für Sie"
     echo "        einzurichten und den ersten Commit zu machen."
   fi
@@ -60,7 +65,7 @@ eigene_arbeit() {
 vorlage="$(git remote get-url origin 2>/dev/null || true)"
 if [ -d .git ] && printf '%s' "$vorlage" | grep -q 'OM-Claude-Code-Boilerplate'; then
   if eigene_arbeit; then
-    echo "  [3/5] Dieser Ordner hängt noch an der Vorlage, enthält aber schon Ihre eigenen"
+    echo "  [3/6] Dieser Ordner hängt noch an der Vorlage, enthält aber schon Ihre eigenen"
     echo "        Änderungen. Deshalb wird nichts gelöscht. Wenn Sie die Geschichte der Vorlage"
     echo "        loswerden wollen: Sichern Sie Ihre Dateien, entpacken Sie das ZIP neu in einen"
     echo "        leeren Ordner und kopieren Sie Ihre Dateien hinein. Oder bitten Sie Claude,"
@@ -71,7 +76,7 @@ if [ -d .git ] && printf '%s' "$vorlage" | grep -q 'OM-Claude-Code-Boilerplate';
     first_commit "Geschichte der Vorlage entfernt, eigene begonnen"
   fi
 elif [ -d .git ]; then
-  echo "  [3/5] Git-Geschichte ist schon Ihre eigene und bleibt."
+  echo "  [3/6] Git-Geschichte ist schon Ihre eigene und bleibt."
 else
   git init -q
   first_commit "Git angelegt"
@@ -79,23 +84,59 @@ fi
 
 # 4. Schlüssel werden nie hochgeladen
 if git check-ignore -q .env.local; then
-  echo "  [4/5] Geprüft: Git ignoriert .env.local."
+  echo "  [4/6] Geprüft: Git ignoriert .env.local."
 else
-  echo "  [4/5] ACHTUNG: Git würde .env.local hochladen. Bitte .gitignore prüfen, bevor Sie etwas hochladen."
+  echo "  [4/6] ACHTUNG: Git würde .env.local hochladen. Bitte .gitignore prüfen, bevor Sie etwas hochladen."
   exit 1
 fi
 
 # 5. Hooks prüfen
 if [ -n "${EINRICHTEN_SKIP_HOOKTESTS:-}" ]; then
-  echo "  [5/5] Hook-Tests übersprungen (nur für die Tests dieses Skripts)."
+  echo "  [5/6] Hook-Tests übersprungen (nur für die Tests dieses Skripts)."
 elif . .claude/hooks/find-python.sh 2>/dev/null && find_python; then
   if bash .claude/hooks/tests/run-all.sh >/dev/null 2>&1; then
-    echo "  [5/5] Alle Hook-Tests grün."
+    echo "  [5/6] Alle Hook-Tests grün."
   else
-    echo "  [5/5] Mindestens ein Hook-Test ist rot. Details: bash .claude/hooks/tests/run-all.sh"
+    echo "  [5/6] Mindestens ein Hook-Test ist rot. Details: bash .claude/hooks/tests/run-all.sh"
   fi
 else
-  echo "  [5/5] Hook-Tests übersprungen, weil Python 3 fehlt (gesucht: python3, python, py -3). Die Handoff-Hooks bleiben dann still."
+  echo "  [5/6] Hook-Tests übersprungen, weil Python 3 fehlt (gesucht: python3, python, py -3). Die Handoff-Hooks bleiben dann still."
+fi
+
+# 6. Skills prüfen (Claude Code und Codex). Der Aufruf liest nur; installiert wird nur nach "j".
+skills_befehl="bash .claude/scripts/om-skills.sh install --profil kunde --programm codex"
+if [ ! -f .claude/scripts/om-skills.sh ]; then
+  echo "  [6/6] Skill-Prüfung übersprungen, weil .claude/scripts/om-skills.sh fehlt."
+else
+  skills_out="$(bash .claude/scripts/om-skills.sh check --profil kunde 2>&1 </dev/null)"
+  skills_rc=$?
+  if [ "$skills_rc" -eq 0 ]; then
+    echo "  [6/6] Alle Basis-Skills sind da (Profil kunde)."
+  else
+    echo "  [6/6] Nicht alle Basis-Skills sind da:"
+    printf '%s\n' "$skills_out" | sed 's/^/        /'
+    if command -v codex >/dev/null 2>&1 && printf '%s\n' "$skills_out" | grep -q '^Codex  mattpocock-skills.*fehlt'; then
+      # Antwort aus dem Terminal. EINRICHTEN_TTY ersetzt es nur für die Tests dieses Skripts.
+      tty_quelle="${EINRICHTEN_TTY:-/dev/tty}"
+      if ! { : <"$tty_quelle"; } 2>/dev/null; then
+        echo "        Kein Terminal für eine Rückfrage. Zum Installieren in Codex: $skills_befehl"
+      else
+        printf '%s' "        Die Skills von Matt Pocock auch in Codex installieren? Das ändert Ihre Codex-Einstellungen im Benutzerordner. [j/N] "
+        antwort=""
+        { read -r antwort; } 2>/dev/null <"$tty_quelle"
+        echo
+        case "$antwort" in
+          j|J|ja|Ja|JA)
+            bash .claude/scripts/om-skills.sh install --profil kunde --programm codex 2>&1 </dev/null | sed 's/^/        /'
+            echo "        Nachprüfung:"
+            bash .claude/scripts/om-skills.sh check --profil kunde --programm codex 2>&1 </dev/null | sed 's/^/        /' ;;
+          *) echo "        Nicht installiert. Später in Codex nachholen: $skills_befehl" ;;
+        esac
+      fi
+    else
+      echo "        Prüfen jederzeit: bash .claude/scripts/om-skills.sh check --profil kunde"
+    fi
+  fi
 fi
 
 # Hinweis: Der feste Stand der Skills von Matt Pocock (.claude/settings.json, Feld ref)

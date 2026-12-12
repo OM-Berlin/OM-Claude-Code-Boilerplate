@@ -23,7 +23,7 @@ read -r -d '' GATE_PY <<'PY' || true
 import json, os, re, sys
 from pathlib import Path
 
-READ_TOOLS = {"Read", "Grep", "Glob", "LS", "ToolSearch", "TodoWrite", "AskUserQuestion"}
+READ_TOOLS = {"Read", "Grep", "Glob", "LS", "ToolSearch", "TodoWrite", "AskUserQuestion", "Poll"}
 READ_TOOL_PREFIXES = ("mcp__ccd_turn__",)
 HANDOFF_FILE = re.compile(r"brainstorms/sessions/[^/]+\.md$")
 SHELL_METACHARS = re.compile(r"[;&<>`$\n]")
@@ -32,6 +32,26 @@ SAFE_SEGMENT = re.compile(
     r"|branch (?:--show-current|-a|-v|--list)\s*$)"
     r"|(?:ls|pwd|date|wc|head|tail|grep|cat)\b)"
 )
+# Code Mode: Dort ist REPL das einzige Werkzeug, auch zum Lesen. Ein REPL-Skript gilt
+# als lesend, wenn es keine schreibenden Globals oder Werkzeuge aufruft und jeder
+# Shell-Befehl darin die Lese-Prüfung von Bash besteht. Ohne diese Ausnahme ließe
+# sich in Code Mode nicht einmal der Handoff selbst lesen.
+REPL_WRITE_CALL = re.compile(
+    r"\b(?:write|edit|Agent|Skill|Workflow|Bash|Write|Edit|NotebookEdit|SendMessage"
+    r"|ScheduleWakeup|CronCreate|CronDelete|RemoteTrigger|EnterWorktree|ExitWorktree"
+    r"|TaskStop|abort)\s*\("
+)
+# Jedes Werkzeug ist im REPL auch ein bloßer Global (Bash(...), mcp__x__y(...)). Deshalb
+# gilt für Aufrufe mit großem Anfangsbuchstaben oder mcp__ eine Erlaubt-Liste.
+REPL_BARE_CALL = re.compile(r"(?<![\w.])(mcp__\w+|[A-Z]\w*)\s*\(")
+REPL_SAFE_CONSTRUCTORS = {"Promise", "JSON", "String", "Number", "Boolean", "Array", "Object",
+                          "Date", "Error", "RegExp", "Set", "Map", "Symbol", "URL", "BigInt"}
+REPL_TOOL_CALL = re.compile(r"\btools\s*(?:\.\s*(\w+)|\[)")
+REPL_READ_TOOLS = {"Read", "Grep", "Glob", "list", "LSP", "ListMcpResourcesTool",
+                   "ReadMcpResourceTool", "ReadMcpResourceDirTool"}
+REPL_SHELL = re.compile(r"\$\s*`([^`]*)`")
+REPL_SHELL_OTHER = re.compile(r"\$\s*\(")
+REPL_HANDOFF = re.compile(r"brainstorms/sessions/[\w.-]+\.md")
 REASON = ("Briefing-Modus: Der Handoff wurde nur geladen, der User hat noch keinen Auftrag gegeben. "
           "Gib jetzt das kurze Fazit (Stand, was anstehen könnte, 'Was denkst du?') und stoppe. "
           "Die nächste Nachricht des Users hebt die Sperre auf.")
@@ -43,7 +63,24 @@ def read_only_bash(command):
     return all(SAFE_SEGMENT.match(part) for part in command.split("|"))
 
 
+def read_only_repl(code):
+    if REPL_WRITE_CALL.search(code) or REPL_SHELL_OTHER.search(code):
+        return False
+    for name in REPL_BARE_CALL.findall(code):
+        if name not in REPL_READ_TOOLS and name not in REPL_SAFE_CONSTRUCTORS:
+            return False
+    for match in REPL_TOOL_CALL.finditer(code):
+        if match.group(1) not in REPL_READ_TOOLS:
+            return False
+    for template in REPL_SHELL.findall(code):
+        if "${" in template or not read_only_bash(template.strip()):
+            return False
+    return True
+
+
 def allowed(tool, tool_input):
+    if tool == "REPL":
+        return read_only_repl(str(tool_input.get("code", "")))
     if tool in READ_TOOLS or tool.startswith(READ_TOOL_PREFIXES):
         return True
     if tool == "Skill":  # der Skill enthält selbst die Lade-Regel
@@ -52,6 +89,9 @@ def allowed(tool, tool_input):
 
 
 def reads_handoff(tool, tool_input):
+    if tool == "REPL":
+        code = str(tool_input.get("code", ""))
+        return REPL_HANDOFF.search(code) and read_only_repl(code)
     return tool == "Read" and HANDOFF_FILE.search(str(tool_input.get("file_path", "")))
 
 

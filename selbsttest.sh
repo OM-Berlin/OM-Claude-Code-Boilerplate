@@ -11,6 +11,8 @@ if grep -q "$(printf '\r')" "$0" 2>/dev/null; then tr -d '\r' <"$0" | SELBSTTEST
 # startet jeden Hook einmal mit einem Probe-Aufruf. Sie können sie vollständig kopieren
 # und Ihrer Lehrgangsleitung schicken: Sie enthält den Ordnerpfad und Versionen, aber
 # keine Schlüssel und keine Inhalte Ihrer Dateien. Das Skript ändert nichts im Projekt.
+# Fehlen Basis-Skills (Claude Code, Codex), zeigt es eine Warnung mit dem Befehl zum Installieren;
+# der Selbsttest bleibt dann grün.
 # Ausführlicher prüft: bash .claude/hooks/tests/run-all.sh
 # Tests: bash .claude/hooks/tests/test-selbsttest.sh
 # bash 3.2 kompatibel (macOS), läuft auch unter Git Bash (Windows).
@@ -122,6 +124,13 @@ else fehler "format-after-edit.sh endet mit Exitcode $RC" "$(printf '%s' "$OUT" 
 probe antigravity-adapter.sh '{"toolCall":{"name":"run_command","args":{"CommandLine":"git reset --hard"}}}' pre-tool
 case "$OUT" in *'"deny"'*) gut "antigravity-adapter.sh übersetzt und sperrt" ;;
   *) fehler "antigravity-adapter.sh sperrt nicht" "$(printf '%s' "$OUT" | head -n 2)" ;; esac
+# Log-Schutz: Ohne Python sperrt er jede Dateiänderung (außer mit "logSchutz": "aus").
+probe protect-logs.sh '{"tool_name":"Write","cwd":".","tool_input":{"file_path":"selbsttest-probe.txt","content":"x"}}'
+if [ "$RC" = 0 ]; then gut "protect-logs.sh lässt normale Dateiänderungen durch"
+elif [ -z "$PY_CMD" ]; then
+  fehler "WARNUNG: Python 3 fehlt, deshalb sind Dateiänderungen durch Claude Code und Codex gesperrt (Log-Schutz)." \
+    "Abhilfe: Python 3 installieren (python.org) oder in .om/config.json \"logSchutz\": \"aus\" eintragen."
+else fehler "protect-logs.sh sperrt auch normale Dateiänderungen (Exitcode $RC)" "$(printf '%s' "$OUT" | head -n 2)"; fi
 if [ -n "$PY_CMD" ]; then
   probe handoff-offer-guard.sh '{"session_id":"selbsttest","prompt":"Lade die Übergabe"}'
   case "$OUT" in
@@ -137,7 +146,25 @@ if [ -n "$PY_CMD" ]; then
   else fehler "handoff-briefing-gate.sh sperrt auch Lesen (Exitcode $RC)"; fi
 else
   hinweis "Python 3 fehlt: handoff-offer-guard.sh und handoff-briefing-gate.sh setzen still aus." \
-    "Alles andere läuft. Wer die beiden will: Python von python.org installieren, dann neu testen."
+    "Wer die beiden will: Python von python.org installieren, dann neu testen."
+fi
+echo
+
+echo "Skills (Warnung, kein Fehler):"
+if [ -f .claude/scripts/om-skills.sh ]; then
+  SKILLS_OUT="$(bash .claude/scripts/om-skills.sh check --profil kunde 2>&1 </dev/null)"
+  SKILLS_RC=$?
+  if [ "$SKILLS_RC" = 0 ]; then
+    gut "alle Basis-Skills da (Profil kunde)"
+  else
+    SKILLS_FEHLEN="$(printf '%s\n' "$SKILLS_OUT" | grep -c 'fehlt')"
+    hinweis "WARNUNG: Es fehlen Basis-Skills ($SKILLS_FEHLEN Zeile(n) mit \"fehlt\"). Die Hooks laufen trotzdem." \
+      "Prüfen: bash .claude/scripts/om-skills.sh check --profil kunde"
+    printf '           Installieren in Codex: bash .claude/scripts/om-skills.sh install --profil kunde --programm codex\n'
+    printf '%s\n' "$SKILLS_OUT" | grep 'fehlt' | head -n 4 | sed 's/^/           /'
+  fi
+else
+  hinweis "Die Skill-Prüfung .claude/scripts/om-skills.sh fehlt in diesem Ordner."
 fi
 echo
 

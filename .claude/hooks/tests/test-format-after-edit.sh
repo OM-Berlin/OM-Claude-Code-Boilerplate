@@ -26,8 +26,8 @@ fake() { # fake <pfad> <name>: Attrappe, die ihren Namen und die Argumente proto
 }
 edit() { # edit <file_path> -> Exitcode
   : > "$LOG"
-  F="$1" $PY_CMD -c 'import json,os;print(json.dumps({"session_id":"t1","tool_name":"Edit","tool_input":{"file_path":os.environ["F"]}}))' \
-    | PATH="$WORK/bin:/usr/bin:/bin" bash "$HOOK"
+  F="$1" $PY_CMD -c 'import json,os;print(json.dumps({"session_id":"t1","tool_name":"Edit","tool_input":{"file_path":os.environ["F"]}}, ensure_ascii=bool(os.environ.get("ASCII"))))' \
+    | PATH="${HOOK_PATH:-$WORK/bin:/usr/bin:/bin}" "$BASH" "$HOOK"
 }
 called()  { grep -q "$1" "$LOG" && ok || bad "$2"; }
 silent()  { [ -s "$LOG" ] && bad "$1: $(cat "$LOG")" || ok; }
@@ -48,6 +48,43 @@ edit "$P/src/../../fremd/x.ts"; silent "Wege mit .. nicht anfassen"
 edit "$P/src/fehlt.ts"; silent "Fehlende Datei nicht formatieren"
 mkdir -p "$P/node_modules/paket"; touch "$P/node_modules/paket/i.js"
 edit "$P/node_modules/paket/i.js"; silent "node_modules nicht formatieren"
+
+# Geschützte Logs und Seiten mit Verlauf nicht formatieren: Prettier würde sonst alte
+# Zeilen ändern, die der Log-Schutz gerade nur ergänzen ließ.
+mkdir -p "$P/wiki/unter" "$P/decisions" "$P/brainstorms/tageslog" "$P/raw/quellen"
+touch "$P/wiki/log.md" "$P/decisions/log.md" "$P/brainstorms/tageslog/2026-12-12.md" \
+  "$P/raw/quellen/a.md" "$P/raw/b.json" "$P/wiki/normal.md"
+printf '# T\n\n## Verlauf\n- (2026-12-01) a\n' > "$P/wiki/unter/thema.md"
+printf '# T\n\n## Verlauf  \n- (2026-12-01) a\n' > "$P/wiki/leer-am-ende.md"
+edit "$P/wiki/log.md"; silent "wiki/log.md nicht formatieren"
+edit "$P/decisions/log.md"; silent "decisions/log.md nicht formatieren"
+edit "$P/brainstorms/tageslog/2026-12-12.md"; silent "Tageslog nicht formatieren"
+edit "$P/raw/quellen/a.md"; silent "raw/ nicht formatieren"
+edit "$P/raw/b.json"; silent "raw/ auch für JSON nicht formatieren"
+edit "$P/wiki/unter/thema.md"; silent "Wiki-Seite mit ## Verlauf nicht formatieren"
+edit "$P/wiki/leer-am-ende.md"; silent "Wiki-Seite mit ## Verlauf und Leerzeichen nicht formatieren"
+edit "wiki/log.md"; silent "wiki/log.md auch mit relativem Pfad nicht formatieren"
+edit "$P/Wiki/Log.md"; silent "Wiki/Log.md (Schreibweise) nicht formatieren"
+# Andere Schreibweisen desselben Pfads (Punkt, doppelter Schrägstrich, langes s, Hartlink).
+edit "$P/./wiki/log.md"; silent "/./wiki/log.md nicht formatieren"
+edit "$P//decisions/log.md"; silent "//decisions/log.md nicht formatieren"
+edit "$P/wiki/unter/../log.md"; silent "wiki/unter/../log.md nicht formatieren"
+if [ -e "$P/deciſions/log.md" ]; then
+  edit "$P/deciſions/log.md"; silent "deciſions/log.md (langes s) nicht formatieren"
+  edit "$P/brainſtorms/tageslog/2026-12-12.md"; silent "brainſtorms/tageslog nicht formatieren"
+  ASCII=1 edit "$P/deciſions/log.md"; silent "file_path als \\u-Escape (deci\\u017fions) nicht formatieren"
+  edit "$P/wiKi/unter/thema.md"; silent "wiKi/unter/thema.md (Kelvinzeichen, mit Verlauf) nicht formatieren"
+fi
+ln "$P/decisions/log.md" "$P/src/hart.md"
+edit "$P/src/hart.md"; silent "Hartlink auf decisions/log.md nicht formatieren"
+# Ohne Python: Name in Kleinbuchstaben, /./ und // zusammengezogen.
+NOPY="$WORK/bin-ohne-python"; mkdir -p "$NOPY"
+for t in tr sed head grep cat bash; do q="$(command -v "$t" 2>/dev/null)" && ln -s "$q" "$NOPY/$t"; done
+HOOK_PATH="$NOPY" edit "$P/./wiki/log.md"; silent "ohne Python: /./wiki/log.md nicht formatieren"
+HOOK_PATH="$NOPY" edit "$P//Decisions/log.md"; silent "ohne Python: //Decisions/log.md nicht formatieren"
+HOOK_PATH="$NOPY" edit "$P/src/app.ts"; called "prettier --write --log-level warn $P/src/app.ts" "ohne Python: src/app.ts wird formatiert"
+edit "$P/./src/app.ts"; called "prettier --write --log-level warn" "/./src/app.ts wird weiter formatiert"
+edit "$P/wiki/normal.md"; called "prettier --write --log-level warn $P/wiki/normal.md" "Wiki-Seite ohne Verlauf wird formatiert"
 
 # Ruff nur mit Projektkonfiguration.
 fake "$WORK/bin/ruff" ruff
