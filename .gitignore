@@ -22,6 +22,7 @@ secrets.json
 # 2) Persönliche Einstellungen der KI-Werkzeuge
 .claude/settings.local.json
 .claude/*.local.json
+.claude/*.local.lock
 CLAUDE.local.md
 .codex/*.local.toml
 .codex/*.local.json

@@ -24,6 +24,18 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "^apply_patch$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd); CLAUDE_PROJECT_DIR=\"$ROOT\" bash \"$ROOT/.claude/hooks/protect-logs.sh\"",
+            "commandWindows": "git -c \"alias.om-hook=!HOOK_AUSGABE=json bash .claude/hooks/protect-logs.sh\" om-hook",
+            "statusMessage": "Log-Schutz prüft die Änderung",
+            "timeout": 10
+          }
+        ]
       }
     ]
   }

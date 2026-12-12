@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Tests für selbsttest.sh: Er meldet "alles in Ordnung", wenn die Hooks laufen, und nennt
 # sonst das Problem samt Abhilfe (Windows-Zeilenenden, kaputter Hook, fehlendes Python).
+# Der Skill-Stand (om-skills.sh check --profil kunde) erscheint als Warnung, nie als Fehler; getestet
+# mit einer Attrappe codex, eigenem HOME und eigenem CODEX_HOME (nie das echte ~/.codex).
 # Lauf: bash .claude/hooks/tests/test-selbsttest.sh
 set -uo pipefail
 unset OM_SCHUTZ_HOOK
@@ -26,6 +28,7 @@ lauf() { # lauf <ordner> [PATH-Vorsatz]: setzt OUT und RC
 kit "$WORK/gut"; lauf "$WORK/gut"
 [ "$RC" = 0 ] && ok || bad "intaktes Paket: Exitcode $RC statt 0" "$OUT"
 case "$OUT" in *"alles in Ordnung"*) ok ;; *) bad "intaktes Paket: 'alles in Ordnung' fehlt" "$OUT" ;; esac
+case "$OUT" in *"protect-logs.sh lässt normale Dateiänderungen durch"*) ok ;; *) bad "intaktes Paket: Log-Schutz-Probe fehlt" "$OUT" ;; esac
 case "$OUT" in *"bash "*"Git "*"Python "*"Claude Code "*) ok ;; *) bad "Versionen fehlen" "$OUT" ;; esac
 case "$OUT" in *FEHLER*) bad "intaktes Paket: keine FEHLER-Zeile erwartet" "$OUT" ;; *) ok ;; esac
 [ -z "$(ls -A "$WORK/gut" | grep -v -e '^selbsttest.sh$' -e '^einrichten.sh$' -e '^.claude$')" ] && ok || bad "Selbsttest darf im Ordner nichts anlegen" "$(ls -A "$WORK/gut")"
@@ -65,9 +68,61 @@ for n in python3 python py; do
   printf '#!/bin/sh\necho "Python wurde nicht gefunden" >&2\nexit 49\n' > "$WORK/store/$n"
   chmod +x "$WORK/store/$n"
 done
+# Ohne Python sperrt der Log-Schutz jede Dateiänderung: das ist ein Problem, kein "alles in Ordnung".
 kit "$WORK/ohne-py"; lauf "$WORK/ohne-py" "$WORK/store:"
-[ "$RC" = 0 ] && ok || bad "ohne Python: Exitcode $RC statt 0" "$OUT"
+[ "$RC" = 1 ] && ok || bad "ohne Python: Exitcode $RC statt 1 (Log-Schutz sperrt alles)" "$OUT"
 case "$OUT" in *"Python 3 fehlt"*"setzen still aus"*) ok ;; *) bad "ohne Python: Hinweis fehlt" "$OUT" ;; esac
+case "$OUT" in *"alles in Ordnung"*) bad "ohne Python nicht 'alles in Ordnung'" "$OUT" ;; *) ok ;; esac
+case "$OUT" in *"Dateiänderungen durch Claude Code und Codex gesperrt"*) ok ;; *) bad "ohne Python: Folge für Dateiänderungen genannt" "$OUT" ;; esac
+case "$OUT" in *"Python 3 installieren"*'"logSchutz": "aus"'*) ok ;; *) bad "ohne Python: beide Abhilfen genannt" "$OUT" ;; esac
+# Mit "logSchutz": "aus" sperrt nichts; dann bleibt es beim Hinweis.
+mkdir -p "$WORK/ohne-py/.om"; printf '{\n  "logSchutz": "aus"\n}\n' > "$WORK/ohne-py/.om/config.json"
+lauf "$WORK/ohne-py" "$WORK/store:"
+[ "$RC" = 0 ] && ok || bad "ohne Python, Log-Schutz aus: Exitcode $RC statt 0" "$OUT"
+case "$OUT" in *"gesperrt"*) bad "Log-Schutz aus: keine Sperr-Warnung" "$OUT" ;; *) ok ;; esac
+
+# 6. Skill-Stand: fehlen Skills, warnt der Selbsttest mit dem Installationsbefehl und bleibt grün.
+SBIN="$WORK/sbin"; mkdir -p "$SBIN"
+cat > "$SBIN/codex" <<'FAKE'
+#!/bin/sh
+S="$SSTATE"
+[ "$1 $2" = "plugin list" ] && {
+  printf '{"installed":['
+  [ -s "$S/plugin" ] && printf '{"pluginId":"mattpocock-skills@mattpocock","installed":true,"enabled":true}'
+  printf '],"available":[]}\n'; exit 0; }
+[ "$1 $2 $3" = "plugin marketplace list" ] && {
+  printf '{"marketplaces":['
+  [ -s "$S/mkt" ] && printf '{"name":"mattpocock","root":"/x","marketplaceSource":{"sourceType":"git","source":"https://github.com/mattpocock/skills.git"}}'
+  printf ']}\n'; exit 0; }
+exit 0
+FAKE
+chmod +x "$SBIN/codex"
+PIN="$(sed -n 's/.*"ref": "\([0-9a-f]\{40\}\)".*/\1/p' "$ROOT/.claude/settings.json" | head -n 1)"
+skillkit() { # skillkit <name> <fertig|leer>: Kit mit Prüfskript, Skill-Kopien und Zustand der Attrappe
+  local d="$WORK/$1"
+  kit "$d"
+  mkdir -p "$d/.claude/scripts" "$d/.agents"
+  cp "$ROOT/.claude/scripts/om-skills.sh" "$d/.claude/scripts/"
+  cp -R "$ROOT/.claude/skills" "$d/.claude/skills"; cp -R "$ROOT/.agents/skills" "$d/.agents/skills"
+  mkdir -p "$WORK/$1-state" "$WORK/$1-home/.codex"
+  if [ "$2" = fertig ]; then
+    echo x > "$WORK/$1-state/mkt"; echo x > "$WORK/$1-state/plugin"
+    printf '[marketplaces.mattpocock]\nsource = "https://github.com/mattpocock/skills.git"\nref = "%s"\n' "$PIN" > "$WORK/$1-home/.codex/config.toml"
+  fi
+}
+skilllauf() { # skilllauf <name>: setzt OUT und RC, nur mit Attrappe codex und eigenem Home
+  OUT="$(cd "$WORK/$1" && HOME="$WORK/$1-home" CODEX_HOME="$WORK/$1-home/.codex" SSTATE="$WORK/$1-state" \
+    PATH="$SBIN:/usr/bin:/bin" bash selbsttest.sh 2>&1)"; RC=$?
+}
+skillkit sk-leer leer; skilllauf sk-leer
+[ "$RC" = 0 ] && ok || bad "Skills fehlen: Selbsttest muss grün bleiben (Exitcode $RC)" "$OUT"
+case "$OUT" in *"WARNUNG"*"Basis-Skills"*"install --profil kunde --programm codex"*) ok ;; *) bad "Skills fehlen: Warnung mit Installationsbefehl fehlt" "$OUT" ;; esac
+case "$OUT" in *FEHLER*) bad "Skills fehlen: darf kein FEHLER sein" "$OUT" ;; *) ok ;; esac
+skillkit sk-voll fertig; skilllauf sk-voll
+[ "$RC" = 0 ] && case "$OUT" in *"alle Basis-Skills da"*) true ;; *) false ;; esac && ok || bad "Skills da: Meldung 'alle Basis-Skills da' fehlt" "$OUT"
+# Ohne das Prüfskript: Hinweis, kein Fehler.
+kit "$WORK/ohne-skript"; lauf "$WORK/ohne-skript"
+[ "$RC" = 0 ] && ok || bad "ohne om-skills.sh: Exitcode $RC statt 0" "$OUT"
 
 echo "$pass ok, $fail fehlgeschlagen"
 [ "$fail" -eq 0 ]

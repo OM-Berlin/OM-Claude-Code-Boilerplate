@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Tests für einrichten.sh: Die Geschichte der Vorlage wird nur gelöscht, wenn es
 # weder eigene Commits noch ungesicherte Änderungen gibt.
+# Schritt 6 (Skills prüfen, Installation in Codex anbieten) läuft mit Attrappen für claude und
+# codex, eigenem HOME und eigenem CODEX_HOME; das echte ~/.codex und das Netz bleiben unberührt.
 # Lauf: bash .claude/hooks/tests/test-einrichten.sh
 set -uo pipefail
 
@@ -10,6 +12,10 @@ trap 'rm -rf "$WORK"' EXIT
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=tester.invalid
 export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=tester.invalid
 export EINRICHTEN_SKIP_HOOKTESTS=1
+# Nie das echte Terminal oder das echte Benutzerverzeichnis befragen.
+export EINRICHTEN_TTY="$WORK/kein-terminal"
+export HOME="$WORK/home"; export CODEX_HOME="$WORK/home/.codex"
+mkdir -p "$CODEX_HOME"
 
 pass=0; fail=0
 ok()  { pass=$((pass + 1)); }
@@ -114,7 +120,84 @@ modes="$(git -C "$WIN" ls-files -s -- '*.sh' | cut -d' ' -f1 | sort -u | tr '\n'
 [ "$modes" = "100755 " ] && ok || bad "Windows: .sh-Dateien müssen in Git ausführbar sein (bekommen: $modes)"
 grep -q "will be replaced" "$WORK/windows.out" && bad "Windows: git add warnt über Zeilenenden" || ok
 [ "$(git -C "$WIN" rev-list --count HEAD 2>/dev/null)" = 1 ] && ok || bad "Windows: erster Commit fehlt"
-grep -q "\[3/5\]" "$WORK/windows.out" && grep -q "Fertig" "$WORK/windows.out" && ok || bad "Windows: Einrichtung lief nicht durch"
+grep -q "\[3/6\]" "$WORK/windows.out" && grep -q "Fertig" "$WORK/windows.out" && ok || bad "Windows: Einrichtung lief nicht durch"
+
+# 6c. Schritt 6: Skills prüfen und die Installation in Codex anbieten. Attrappen für claude und
+# codex halten ihren Zustand in Dateien. Die Attrappe codex wechselt nach "plugin add" auf
+# "installiert", damit die Nachprüfung "da" melden kann.
+SBIN="$WORK/sbin"; mkdir -p "$SBIN"
+cat > "$SBIN/codex" <<'FAKE'
+#!/bin/sh
+echo "codex $*" >> "$SLOG"
+S="$SSTATE"
+[ "$1 $2" = "plugin list" ] && {
+  printf '{"installed":['
+  [ -s "$S/plugin" ] && printf '{"pluginId":"mattpocock-skills@mattpocock","installed":true,"enabled":true}'
+  printf '],"available":[]}\n'; exit 0; }
+[ "$1 $2 $3" = "plugin marketplace list" ] && {
+  printf '{"marketplaces":['
+  [ -s "$S/mkt" ] && printf '{"name":"mattpocock","root":"/x","marketplaceSource":{"sourceType":"git","source":"https://github.com/mattpocock/skills.git"}}'
+  printf ']}\n'; exit 0; }
+[ "$1 $2 $3" = "plugin marketplace add" ] && {
+  echo x > "$S/mkt"; mkdir -p "$CODEX_HOME"
+  printf '[marketplaces.mattpocock]\nsource_type = "git"\nsource = "https://github.com/mattpocock/skills.git"\nref = "%s"\n' "$6" >> "$CODEX_HOME/config.toml"; exit 0; }
+[ "$1 $2" = "plugin add" ] && { echo x > "$S/plugin"; exit 0; }
+exit 0
+FAKE
+chmod +x "$SBIN/codex"
+SPIN="$(sed -n 's/.*"ref": "\([0-9a-f]\{40\}\)".*/\1/p' "$ROOT/.claude/settings.json" | head -n 1)"
+skills_lauf() { # skills_lauf <name> <mit codex: 1|0> <Antwort-Datei oder "-"> [Zustand: leer|fertig]
+  local d="$WORK/sk-$1" st="$WORK/sk-$1-state" bin="$WORK/sk-$1-bin"
+  mkdir -p "$d" "$st" "$bin"
+  cp "$ROOT/einrichten.sh" "$ROOT/.env.example" "$ROOT/.gitignore" "$ROOT/.gitattributes" "$d/"
+  cp -R "$ROOT/.claude" "$d/.claude"; mkdir -p "$d/.agents"; cp -R "$ROOT/.agents/skills" "$d/.agents/skills"
+  rm -rf "$d/.claude/hooks/tests"
+  : > "$WORK/sk-$1.log"
+  [ "$2" = 1 ] && cp "$SBIN/codex" "$bin/codex"
+  if [ "${4:-leer}" = fertig ]; then
+    echo x > "$st/mkt"; echo x > "$st/plugin"
+    printf '[marketplaces.mattpocock]\nsource = "https://github.com/mattpocock/skills.git"\nref = "%s"\n' "$SPIN" > "$CODEX_HOME/config.toml"
+  else
+    rm -f "$CODEX_HOME/config.toml"
+  fi
+  local tty="$WORK/kein-terminal"
+  [ "$3" = "-" ] || { printf '%s\n' "$3" > "$WORK/sk-$1.antwort"; tty="$WORK/sk-$1.antwort"; }
+  (cd "$d" && PATH="$bin:/usr/bin:/bin" SLOG="$WORK/sk-$1.log" SSTATE="$st" EINRICHTEN_TTY="$tty" \
+    bash einrichten.sh >"$WORK/sk-$1.out" 2>&1)
+  SK_RC=$?
+}
+# Ohne codex: kein Angebot, kein Aufruf, Skript läuft durch.
+skills_lauf ohne 0 j
+[ "$SK_RC" = 0 ] && grep -q "\[6/6\]" "$WORK/sk-ohne.out" && grep -q "Fertig" "$WORK/sk-ohne.out" \
+  && ok || bad "ohne codex: Schritt 6 muss laufen und das Skript zu Ende gehen"
+grep -q "in Codex installieren" "$WORK/sk-ohne.out" && bad "ohne codex: kein Installationsangebot" || ok
+[ ! -s "$WORK/sk-ohne.log" ] && ok || bad "ohne codex: kein Aufruf von codex erwartet"
+# Mit codex ohne Skills, Antwort n: Angebot erscheint, aber kein plugin add. Die Prüfung scheitert.
+skills_lauf nein 1 n
+grep -q "Nicht alle Basis-Skills sind da" "$WORK/sk-nein.out" && grep -q "Codex  mattpocock-skills@mattpocock  fehlt" "$WORK/sk-nein.out" \
+  && ok || bad "Antwort n: gescheiterte Prüfung muss sichtbar sein"
+grep -q "Die Skills von Matt Pocock auch in Codex installieren? Das ändert Ihre Codex-Einstellungen im Benutzerordner. \[j/N\]" "$WORK/sk-nein.out" \
+  && ok || bad "Antwort n: Frage fehlt oder weicht ab"
+grep -q "plugin add" "$WORK/sk-nein.log" && bad "Antwort n: kein codex plugin add erwartet" || ok
+grep -q "om-skills.sh install --profil kunde --programm codex" "$WORK/sk-nein.out" && ok || bad "Antwort n: Befehl zum Nachholen fehlt"
+# Ohne Terminal: überspringen mit Hinweis.
+skills_lauf notty 1 -
+grep -q "Kein Terminal" "$WORK/sk-notty.out" && grep -q "om-skills.sh install --profil kunde --programm codex" "$WORK/sk-notty.out" \
+  && ok || bad "ohne Terminal: Hinweis mit Befehl fehlt"
+grep -q "plugin add" "$WORK/sk-notty.log" && bad "ohne Terminal: kein codex plugin add erwartet" || ok
+grep -q "Fertig" "$WORK/sk-notty.out" && ok || bad "ohne Terminal: Skript muss zu Ende laufen"
+# Antwort j: genau eine Installation (ein plugin add), danach meldet die Nachprüfung "da".
+skills_lauf ja 1 j
+[ "$(grep -c '^codex plugin add ' "$WORK/sk-ja.log")" = 1 ] && grep -q '^codex plugin add mattpocock-skills@mattpocock$' "$WORK/sk-ja.log" \
+  && ok || bad "Antwort j: genau ein codex plugin add mattpocock-skills@mattpocock erwartet" "$(cat "$WORK/sk-ja.log")"
+grep -q "^codex plugin marketplace add mattpocock/skills --ref $SPIN" "$WORK/sk-ja.log" && ok || bad "Antwort j: Marketplace mit Pin fehlt im Log"
+grep -q "Nachprüfung" "$WORK/sk-ja.out" && grep -q "Codex  mattpocock-skills@mattpocock  da" "$WORK/sk-ja.out" \
+  && ok || bad "Antwort j: Nachprüfung muss da melden" "$(cat "$WORK/sk-ja.out")"
+# Schon alles da: keine Frage, keine Installation.
+skills_lauf fertig 1 j fertig
+grep -q "Alle Basis-Skills sind da" "$WORK/sk-fertig.out" && ok || bad "alles da: Meldung fehlt" "$(cat "$WORK/sk-fertig.out")"
+grep -q "plugin add" "$WORK/sk-fertig.log" && bad "alles da: kein plugin add erwartet" || ok
+rm -f "$CODEX_HOME/config.toml"
 
 # 7. einrichten.ps1 (nicht ausführbar ohne PowerShell): gleiche Mindestversion und gleicher Rat.
 grep -q "2.1.324" "$ROOT/einrichten.ps1" && grep -q "claude update" "$ROOT/einrichten.ps1" \
@@ -126,6 +209,10 @@ grep -q "run-all.sh" "$ROOT/einrichten.ps1" && grep -q "Git Bash" "$ROOT/einrich
   && ok || bad "einrichten.ps1 braucht die BOM am Anfang (sonst liest Windows PowerShell 5.1 die Umlaute falsch)"
 # Auch einrichten.ps1 macht die Skripte in Git ausführbar (Git für Windows tut es nicht).
 grep -q -- "--chmod=+x" "$ROOT/einrichten.ps1" && ok || bad "einrichten.ps1 setzt die Ausführrechte der .sh-Dateien in Git nicht"
+
+grep -q "om-skills.sh" "$ROOT/einrichten.ps1" && grep -q "\[6/6\]" "$ROOT/einrichten.ps1" \
+  && ok || bad "einrichten.ps1 braucht Schritt 6 (Skill-Prüfung über Git Bash)"
+grep -q "install --profil kunde --programm codex" "$ROOT/einrichten.ps1" && ok || bad "einrichten.ps1 nennt den Installationsbefehl für Codex nicht"
 
 echo "$pass ok, $fail fehlgeschlagen"
 [ "$fail" -eq 0 ]

@@ -31,7 +31,7 @@ Danach genügt in einem neuen, leeren Ordner: „Richte hier mein Startpaket ein
 
 ## Windows
 
-**Voraussetzungen:** Windows 10 oder 11 und „Git für Windows“ von git-scm.com, installiert mit den vorgeschlagenen Einstellungen. Git für Windows ist hier Pflicht, nicht nur empfohlen: Es bringt Git Bash mit, und Claude Code startet alle Hooks mit Git Bash. Fehlt Git Bash, nimmt Claude Code PowerShell; dann laufen die Hooks nicht, oder Claude Code sperrt sogar jeden Befehl. Python 3 von python.org ist freiwillig. Ohne Python fehlen nur der Prompt-Wächter und die Schreibsperre nach dem Laden eines Handoffs; die Sperre gefährlicher Befehle, die Handoff-Liste und der Formatierer laufen trotzdem.
+**Voraussetzungen:** Windows 10 oder 11 und „Git für Windows“ von git-scm.com, installiert mit den vorgeschlagenen Einstellungen. Git für Windows ist hier Pflicht, nicht nur empfohlen: Es bringt Git Bash mit, und Claude Code startet alle Hooks mit Git Bash. Fehlt Git Bash, nimmt Claude Code PowerShell; dann laufen die Hooks nicht, oder Claude Code sperrt sogar jeden Befehl. Installieren Sie außerdem Python 3 von python.org. Ohne Python sperrt der Log-Schutz (`protect-logs.sh`) jede Dateiänderung durch Claude Code und Codex, weil er Pfade dann nicht sicher prüfen kann; zudem fehlen der Prompt-Wächter und die Schreibsperre nach dem Laden eines Handoffs. Wer ohne Python arbeiten muss, trägt in `.om/config.json` `"logSchutz": "aus"` ein; die Sperre gefährlicher Befehle, die Handoff-Liste und der Formatierer laufen auch dann. `bash selbsttest.sh` meldet fehlendes Python als Problem.
 
 **Einrichten:**
 
@@ -62,14 +62,15 @@ selbsttest.sh        zeigt, ob die Hooks auf diesem Rechner laufen
 .gitignore           was Git nie hochlädt, vor allem Schlüssel
 raw/                 fremdes Material, nur lesen, wird nicht hochgeladen
 wiki/                geprüftes Wissen, das Sie später nachschlagen (Vorlage: _vorlage.md)
-brainstorms/         Überlegungen und Pläne; sessions/ enthält die Übergaben
+brainstorms/         Überlegungen und Pläne; sessions/ enthält die Übergaben, tageslog/ das Tageslog
 decisions/log.md     Entscheidungen mit Datum, nur unten anhängen
 projects/            die eigentliche Arbeit, ein Ordner je Vorhaben
 outputs/             fertige Ergebnisse
 uebungen/            erfundene Übungsdateien für Dienstag und Donnerstag
-.claude/             Einstellungen, Hooks und der Skill session-handoff für Claude Code
+.claude/             Einstellungen, Hooks, Skill-Prüfung und die Skills session-handoff und reflect für Claude Code
+.om/                 Schalter dieses Projekts (config.json: skillProfil, sessionFlush, logSchutz)
 .codex/              Hooks für Codex
-.agents/             der Skill session-handoff für Codex, Antigravity und Pi, Hooks für Antigravity
+.agents/             die Skills session-handoff und reflect für Codex, Antigravity und Pi, Hooks für Antigravity
 .pi/                 Erweiterung für Pi, die gefährliche Befehle sperrt
 .obsidian/           eine Einstellung für Obsidian: normale Markdown-Links
 ```
@@ -84,6 +85,8 @@ Ein Hook ist ein kleines Programm, das Claude Code bei einem bestimmten Ereignis
 | `list-recent-handoffs.sh` | beim Start | Er zeigt die drei neuesten offenen Übergaben aus `brainstorms/sessions/`. So sehen Sie und Claude sofort, wo die letzte Sitzung aufgehört hat. |
 | `handoff-offer-guard.sh` | bei jeder Nachricht | Er erkennt, ob Sie nur einen Handoff laden oder einen echten Auftrag geben. Lädt jemand nur den Handoff, bittet er Claude um ein kurzes Fazit statt um Arbeit. |
 | `handoff-briefing-gate.sh` | vor jedem Werkzeug | Nach dem bloßen Laden eines Handoffs erlaubt er nur Lese-Werkzeuge. Ihre nächste Nachricht hebt die Sperre auf, damit Claude nicht von selbst mit dem „nächsten Schritt“ loslegt. |
+| `protect-logs.sh` | vor jedem Schreiben (Claude Code und Codex) | Er hält Logs und Quellen heil (Abschnitt „Log-Schutz“). |
+| `session-flush.sh` | am Sessionende und vor dem Zusammenfassen des Gesprächs | Er schreibt eine kurze Zusammenfassung ins Tageslog (Abschnitt „Tageslog und reflect“). Nur in Claude Code. |
 | `format-after-edit.sh` | nach jeder Dateiänderung | Er formatiert die geänderte Datei, wenn das Projekt Prettier (lokal in `node_modules`) oder Ruff (mit `pyproject.toml`) mitbringt. Ohne Formatierer tut er nichts und lädt auch nichts nach. |
 
 **Selbst ausprobieren:**
@@ -137,6 +140,29 @@ Aus der Sammlung `mattpocock-skills` nutzt das Paket `grilling`, `diagnosing-bug
 
 Die Festlegung greift nur, wenn Claude Code die Sammlung zum ersten Mal einträgt. Wer sie schon früher ohne Festlegung eingetragen hat, behält seinen Stand. Auf einen neueren Stand wechseln Sie so: Suchen Sie auf github.com/mattpocock/skills den Commit der gewünschten Version, tragen Sie seine volle Kennung (40 Zeichen) in `.claude/settings.json` bei `ref` ein, geben Sie in Claude Code `/plugin marketplace remove mattpocock` ein und starten Sie Claude Code neu. Dann bietet es die Installation wieder an.
 
+## Skills in Claude Code und Codex
+
+Die Basis-Skills (die Sammlung `mattpocock-skills` und die Skills `session-handoff` und `reflect`) sollen in Claude Code und in Codex da sein. Das Skript `.claude/scripts/om-skills.sh` prüft das und installiert auf Wunsch, was in Codex fehlt:
+
+```bash
+bash .claude/scripts/om-skills.sh check --profil kunde                       # prüfen, ändert nichts
+bash .claude/scripts/om-skills.sh install --profil kunde --programm codex    # in Codex installieren
+```
+
+Jede Zeile der Ausgabe nennt Programm, Skill und „da“ oder „fehlt“. Der Exitcode ist 0, wenn nichts fehlt. `einrichten.sh` und `einrichten.ps1` rufen die Prüfung im letzten Schritt auf und fragen, ob sie die Skills in Codex installieren sollen; das ändert Ihre Codex-Einstellungen im Benutzerordner, deshalb geschieht es nur nach einem „j“. `selbsttest.sh` zeigt den Stand als Warnung mit dem Befehl zum Installieren und bleibt dabei grün. Claude Code holt die Sammlung beim ersten Start des Ordners selbst (siehe oben). OpenCode und Pi lesen `AGENTS.md` und die Skills in `.agents/skills/`; sie brauchen keine Installation. Das Profil steht in `.om/config.json` (`skillProfil`, hier `kunde`).
+
+## Tageslog und reflect
+
+Am Ende jeder Sitzung in Claude Code fasst der Hook `session-flush.sh` das Gespräch in wenigen Sätzen zusammen und hängt sie an die Tagesdatei `brainstorms/tageslog/JJJJ-MM-TT.md` an. Er läuft auch, bevor Claude Code ein langes Gespräch zusammenfasst. Dafür startet er im Hintergrund ein zweites, kurzes Claude; ohne den Befehl `claude` tut er nichts. Für Codex gibt es keinen solchen Hook.
+
+Die Tageslogs sind Rohmaterial. Der Skill `reflect` macht daraus Wissen: Sagen Sie „reflect“ oder „Tageslog einpflegen“, dann hebt er neue Blöcke in die Wiki-Seiten und, wenn etwas Hartes entschieden wurde, nach `decisions/log.md`. Er läuft nur, wenn Sie ihn rufen.
+
+**Abschalten:** In `.om/config.json` den Wert `"sessionFlush"` auf `"aus"` setzen. Das gilt ab der nächsten Sitzung.
+
+## Log-Schutz
+
+Der Hook `protect-logs.sh` lässt `decisions/log.md`, `wiki/log.md`, das Tageslog und den Abschnitt „## Verlauf“ der Wiki-Seiten nur ergänzen und hält die Dateien unter `raw/` unverändert (nur `raw/index.md` darf sich ändern). Schreiben Sie lieber eine neue Zeile dazu, statt eine alte zu ändern; bei einem Versuch sperrt der Hook mit einer Erklärung. Abschalten: In `.om/config.json` `"logSchutz"` auf `"aus"` setzen (der Schlüssel fehlt in der Vorgabe; er gilt, sobald Sie ihn eintragen).
+
 ## CLAUDE.md gesund halten
 
 - **Wächter:** `bash .claude/hooks/tests/run-all.sh` startet auch `test-claude-md-guard.sh` (Abschnitt „Die Hooks“). Lassen Sie den Lauf nach jeder Änderung an `CLAUDE.md` laufen.
@@ -147,7 +173,7 @@ Die Festlegung greift nur, wenn Claude Code die Sammlung zum ersten Mal einträg
 
 ## Wiki und Obsidian
 
-Das Wiki in `wiki/` folgt dem Open Knowledge Format (OKF) 0.3, einem offenen Format für Wissen aus Markdown-Dateien. Jede Seite beginnt mit einem Kopf zwischen zwei Zeilen `---` (Frontmatter), darin mindestens `type`. `wiki/_vorlage.md` zeigt alle Felder (dort steht `type` hinter einem `#`, damit die Vorlage selbst nicht als Seite zählt; in Ihrer Kopie nehmen Sie das `#` weg), `wiki/index.md` listet die Seiten, `wiki/log.md` hält die Änderungen fest, das neueste Datum oben. Die Testdatei `test-wiki-okf.sh` prüft das bei jedem Testlauf. Ausführlicher prüft auf Wunsch der Prüfer des OKF-Projekts (`skills/okf-generate/scripts/validate.py` auf github.com/open-knowledge-format/open-knowledge-format); er braucht das Python-Paket PyYAML und liegt nicht im Paket.
+Das Wiki in `wiki/` folgt dem Open Knowledge Format (OKF) 0.3, einem offenen Format für Wissen aus Markdown-Dateien. Jede Seite beginnt mit einem Kopf zwischen zwei Zeilen `---` (Frontmatter), darin mindestens `type`. `wiki/_vorlage.md` zeigt alle Felder (dort steht `type` hinter einem `#`, damit die Vorlage selbst nicht als Seite zählt; in Ihrer Kopie nehmen Sie das `#` weg), `wiki/index.md` listet die Seiten, `wiki/log.md` hält die Änderungen fest, neue Zeilen dürfen an jeder Stelle dazukommen. Die Testdatei `test-wiki-okf.sh` prüft das bei jedem Testlauf. Ausführlicher prüft auf Wunsch der Prüfer des OKF-Projekts (`skills/okf-generate/scripts/validate.py` auf github.com/open-knowledge-format/open-knowledge-format); er braucht das Python-Paket PyYAML und liegt nicht im Paket.
 
 Sie können den ganzen Ordner in Obsidian als Vault (Notizsammlung) öffnen. Die Datei `.obsidian/app.json` sorgt dafür, dass Obsidian normale Markdown-Links mit relativem Pfad schreibt statt Wikilinks mit doppelten eckigen Klammern, die andere Programme nicht verstehen. Für Agenten, die mit Obsidian-Dateien arbeiten sollen, gibt es offizielle Skills auf github.com/obsidianmd/obsidian-skills; sie sind nicht installiert.
 
@@ -190,7 +216,7 @@ Das alles erledigt Claude für Sie, wenn Sie den Auftrag oben geben. Hier steht 
 
 **Sie brauchen:** Claude Code (im Terminal oder in der Desktop-App im Bereich „Code“) oder eines der anderen Programme aus der Tabelle unten, jeweils angemeldet, und Git. Unter Windows installieren Sie dafür „Git für Windows“; es bringt Git Bash mit, das die Hooks brauchen. Was unter Windows sonst zu beachten ist, steht im Abschnitt „Windows“.
 
-**Zusätzlich Python 3:** Zwei der Handoff-Hooks (der Prompt-Wächter und die Schreibsperre) und die Hook-Tests brauchen Python 3. Die Hooks suchen es unter den Namen `python3`, `python` und `py -3` und nehmen den ersten, der wirklich läuft und sich als Python 3 meldet. Unter macOS und Linux ist `python3` meist schon da. Unter Windows installieren Sie Python von python.org. Dort heißt das Programm danach in der Regel `python` oder `py`, nicht `python3`; das reicht, es muss nichts umbenannt werden. Der Platzhalter `python3` aus dem Microsoft Store zählt nicht, er verweist nur auf den Store, und die Hooks überspringen ihn. Ob es klappt, zeigt `python --version` oder `py -3 --version` in Git Bash. Ohne Python 3 setzen die beiden Hooks still aus: Ein geladener Handoff wird dann nicht als bloßer Kontext behandelt, und die Schreibsperre nach dem Laden fehlt. Außerdem überspringt die Einrichtung (`einrichten.sh` oder `einrichten.ps1`) die Hook-Tests. Der Hook gegen gefährliche Befehle, der Formatierer und die Liste offener Handoffs laufen auch ohne Python.
+**Zusätzlich Python 3:** Zwei der Handoff-Hooks (der Prompt-Wächter und die Schreibsperre) und die Hook-Tests brauchen Python 3. Die Hooks suchen es unter den Namen `python3`, `python` und `py -3` und nehmen den ersten, der wirklich läuft und sich als Python 3 meldet. Unter macOS und Linux ist `python3` meist schon da. Unter Windows installieren Sie Python von python.org. Dort heißt das Programm danach in der Regel `python` oder `py`, nicht `python3`; das reicht, es muss nichts umbenannt werden. Der Platzhalter `python3` aus dem Microsoft Store zählt nicht, er verweist nur auf den Store, und die Hooks überspringen ihn. Ob es klappt, zeigt `python --version` oder `py -3 --version` in Git Bash. Ohne Python 3 setzen die beiden Hooks still aus: Ein geladener Handoff wird dann nicht als bloßer Kontext behandelt, und die Schreibsperre nach dem Laden fehlt. Außerdem überspringt die Einrichtung (`einrichten.sh` oder `einrichten.ps1`) die Hook-Tests. Der Log-Schutz sperrt ohne Python jede Dateiänderung, bis Sie Python installieren oder in `.om/config.json` `"logSchutz": "aus"` eintragen. Der Hook gegen gefährliche Befehle, der Formatierer und die Liste offener Handoffs laufen auch ohne Python.
 
 1. **Entpacken.** Entpacken Sie `startpaket-claude-code.zip` und geben Sie dem Ordner einen Namen für Ihr Vorhaben, zum Beispiel `abfuhr-erinnerung`. Legen Sie ihn am besten nicht in einen OneDrive- oder Dropbox-Ordner, weil die Synchronisierung beim Arbeiten stört.
 2. **Terminal im Ordner öffnen.** macOS: Rechtsklick auf den Ordner, dann „Dienste“ und „Neues Terminal beim Ordner“. Windows: im Ordner Rechtsklick, dann „In Terminal öffnen“.
