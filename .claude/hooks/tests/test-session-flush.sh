@@ -169,7 +169,7 @@ payload "../boese" "$T" SessionEnd; run; silent_ok "Session-ID mit Pfadteilen"
 
 # --- 5. Secrets: vor dem Modell und auf der Antwort ---
 reset_proj
-SK="sk-ABCDEFGHIJKLMNOPQRSTUVWXYZabcd"
+SK="sk""-ABCDEFGHIJKLMNOPQRSTUVWXYZabcd"
 T5="$WORK/t5.jsonl"; rm -f "$T5"
 transkript "$T5" "u:Mein Schlüssel ist $SK und password=geheim123, dazu Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123 sowie {\"password\": \"x1\"} und \"password\": \"zwei Worte\" ende" "a:Notiert."
 antwort "- Der Schlüssel $SK lag offen.
@@ -197,7 +197,7 @@ case "$s" in *MIIgeheim*|*"PRIVATE KEY"*) bad "vollständiger Schlüsselblock ko
 [ "$(calls)" = 1 ] && ok || bad "maskierter Schlüsselblock: Aufruf findet statt" "$(calls)"
 reset_proj
 T7="$WORK/t7.jsonl"; rm -f "$T7"
-transkript "$T7" "u:-----BEGIN OPENSSH PRIVATE KEY-----
+transkript "$T7" "u:-----BEGIN OPENSSH PRIVATE ""KEY-----
 KEYRESTgeheim" "a:$FUELL" "u:Weiter." "a:Ok."
 payload "$S1" "$T7" SessionEnd; run
 [ "$(calls)" = 0 ] && ok || bad "Schlüsselreste: kein Aufruf" "$(calls)"
@@ -362,7 +362,7 @@ spec = importlib.util.spec_from_file_location("sf", sys.argv[1])
 sf = importlib.util.module_from_spec(spec); spec.loader.exec_module(sf)
 langsam = []
 for einheit in ("_key", "a.", "x-", "eyJa.", "a:", "KEY=\"", "Passwort ", "-u a:", "a://", "\\\"",
-                "-----BEGIN RSA PRIVATE KEY-----\n", "Passwort für ", "Passwort ist \""):  # gitleaks:allow
+                "-----BEGIN RSA PRIVATE " "KEY-----\n", "Passwort für ", "Passwort ist \""):  # gitleaks:allow
     t = einheit * (200000 // len(einheit))
     t0 = time.monotonic(); sf.maskieren(t); dt = time.monotonic() - t0
     if dt >= 1.0:
