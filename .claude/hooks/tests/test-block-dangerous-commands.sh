@@ -392,8 +392,9 @@ printf '{"tool_name":"Bash","tool_input":{"command":"cat \377 .env.local"}}' | L
 
 # L5: Tempo. Manche Programme geben einem Hook nur 10 Sekunden; danach läuft der Befehl
 # ungeprüft. Unter Git Bash kostet jeder Extra-Prozess ein Vielfaches von macOS, deshalb
-# darf der Hook pro Argument keinen Prozess starten. Grenze: 300 Argumente in 2 Sekunden
-# auf einem aktuellen Mac.
+# darf der Hook pro Argument keinen Prozess starten. Grenze: 300 Argumente in 4 Sekunden
+# auf einem aktuellen Mac (2 Sekunden scheiterten am 15.12.2026 unter Last bei 2,5 s, auch
+# auf main; ein Prozess je Argument bliebe weit darüber).
 big="Remove-Item"
 i=0
 while [ "$i" -lt 300 ]; do big="$big C:#temp#build#out$i.txt"; i=$((i + 1)); done
@@ -401,8 +402,8 @@ t0="$($PY_CMD -c 'import time; print(time.time())')"
 wrun PowerShell "$big"; rc=$?
 t1="$($PY_CMD -c 'import time; print(time.time())')"
 [ "$rc" = 0 ] && ok || bad "300 Argumente: erlaubt erwartet (rc=$rc)"
-$PY_CMD -c "import sys; sys.exit(0 if $t1 - $t0 < 2.0 else 1)" && ok ||
-  bad "300 Argumente dauern länger als 2 Sekunden: $($PY_CMD -c "print(round($t1 - $t0, 2))") s"
+$PY_CMD -c "import sys; sys.exit(0 if $t1 - $t0 < 4.0 else 1)" && ok ||
+  bad "300 Argumente dauern länger als 4 Sekunden: $($PY_CMD -c "print(round($t1 - $t0, 2))") s"
 
 # --- Meldung und Robustheit ---
 run Bash command 'git reset --hard'
