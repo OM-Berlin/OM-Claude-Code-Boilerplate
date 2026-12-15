@@ -114,7 +114,8 @@ elif mode == "ziele":
             print("%s\tkonflikt\tSymlink" % n)
         elif not os.path.isdir(ziel):
             print("%s\tkonflikt\tbelegt, kein Ordner" % n)
-        elif aus_quelle:
+        elif aus_quelle and os.path.isfile(os.path.join(ziel, "SKILL.md")):
+            # Lock-Eintrag allein genügt nicht: ohne SKILL.md liegen dort vielleicht eigene Dateien.
             print("%s\teigen\t" % n)
         elif os.path.isfile(os.path.join(ziel, "SKILL.md")):
             print("%s\tkonflikt\tfremde Herkunft, nicht aus %s laut Lock-Datei" % (n, quelle))

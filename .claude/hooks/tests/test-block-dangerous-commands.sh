@@ -405,6 +405,13 @@ t1="$($PY_CMD -c 'import time; print(time.time())')"
 $PY_CMD -c "import sys; sys.exit(0 if $t1 - $t0 < 4.0 else 1)" && ok ||
   bad "300 Argumente dauern länger als 4 Sekunden: $($PY_CMD -c "print(round($t1 - $t0, 2))") s"
 
+# Größengrenze: über 40000 Zeichen sperrt der Hook, bevor er prüft (Zeitlimit-Umgehung).
+long="echo"
+i=0
+while [ "$i" -lt 6000 ]; do long="$long abcdefg"; i=$((i + 1)); done
+wrun Bash "$long; git status"; rc=$?
+[ "$rc" = 2 ] && ok || bad "Aufruf über 40000 Zeichen: gesperrt erwartet (rc=$rc)"
+
 # --- Meldung und Robustheit ---
 run Bash command 'git reset --hard'
 grep -q "git stash" "$WORK/err" && ok || bad "Begründung fehlt auf stderr"

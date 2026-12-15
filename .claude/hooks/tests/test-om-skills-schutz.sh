@@ -103,8 +103,9 @@ erwarte "C1c: kaputter Symlink ist Konflikt" "Agenten  tdd  Konflikt"
 neu; voll; rm -rf "$H/.agents/skills/tdd"; mkdir -p "$H/.agents/skills/tdd"; echo rest > "$H/.agents/skills/tdd/rest.txt"
 printf 'tdd mattpocock/skills\n' | lock "$H/.agents/.skill-lock.json"
 laufen install --profil team --programm agenten
-erwarte "C1d: laut Lock-Datei aus mattpocock/skills: darf neu" "Agenten  tdd  installiert"
-rc_ist "C1d: Exit 0" 0
+erwarte "C1d: Lock-Eintrag ohne SKILL.md bleibt Konflikt (eigene Dateien möglich)" "Agenten  tdd  Konflikt: ~/.agents/skills/tdd ist belegt (belegt ohne SKILL.md, eigene Dateien)"
+[ -f "$H/.agents/skills/tdd/rest.txt" ] && ok || bad "C1d: eigene Datei bleibt"
+rc_ist "C1d: Exit 1" 1
 neu; voll; rm -rf "$H/.agents/skills/tdd"; mkdir -p "$H/.agents/skills/tdd"; echo rest > "$H/.agents/skills/tdd/rest.txt"
 printf 'tdd fremd/skills\n' | lock "$H/.agents/.skill-lock.json"
 laufen install --profil team --programm agenten

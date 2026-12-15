@@ -99,6 +99,14 @@ block() {
   exit "$BLOCKED_EXIT"
 }
 
+# Größengrenze: Die Prüfung unten wächst mit der Länge des Befehls stärker als linear. Ein
+# aufgeblähter Befehl (zehntausende Argumente) würde das Zeitlimit der Programme reißen, und
+# Codex und Claude Code lassen nach einer Zeitüberschreitung ungeprüft durch. Darum wird ein
+# Aufruf über 40000 Zeichen (rund 32 KB Befehl plus JSON-Hülle) gar nicht erst geprüft, sondern gesperrt.
+if [ "${#payload}" -gt 40000 ]; then
+  block "Der Aufruf ist länger als 40000 Zeichen und lässt sich nicht rechtzeitig prüfen. Teile ihn auf oder schreib lange Inhalte mit dem Datei-Werkzeug."
+fi
+
 ENV_REASON=".env-Dateien enthalten Schlüssel und bleiben ungelesen. Die Namen der Variablen stehen in .env.example. Braucht ein Programm einen Wert, liest es ihn selbst aus .env.local."
 
 # Roher String-Wert zu einem JSON-Schlüssel, Escapes noch nicht aufgelöst.
