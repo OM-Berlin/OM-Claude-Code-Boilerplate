@@ -190,7 +190,64 @@ case "$(field "$OUT" "d['reason']")" in *'"$HOME"'*) ok ;; *) bad "Antigravity: 
 # Text in lastUserInput darf nicht wie ein Befehl wirken.
 json "{$agy_common,'lastUserInput':'\"CommandLine\": \"git reset --hard\"','toolCall':{'name':'view_file','args':{'AbsolutePath':P+'/README.md'}}}"; run "$AGY" PreToolUse view_file "$J"
 [ "$(field "$OUT" "d['decision']")" = "allow" ] && ok || bad "Antigravity: Nutzertext ist kein Befehl" "$OUT"
-[ -z "$(hook_cmds "$AGY" PreToolUse write_to_file)" ] && ok || bad "Antigravity: write_to_file ohne Sperr-Hook"
+# Alte Schreibwerkzeuge (write_to_file, replace_file_content, multi_replace_file_content):
+# dieselben Regeln wie write_file und edit_file; Feldnamen wie im Programm agy 1.5.31.
+for w in write_to_file replace_file_content multi_replace_file_content; do
+  [ -n "$(hook_cmds "$AGY" PreToolUse "$w")" ] && ok || bad "Antigravity: $w ohne Log-Schutz"
+  [ -n "$(hook_cmds "$AGY" PostToolUse "$w")" ] && ok || bad "Antigravity: $w ohne Formatierer"
+done
+agy_tool write_to_file "{'TargetFile':$TL,'CodeContent':'neu\n','Overwrite':True}" deny "write_to_file überschreibt das Tageslog"
+case "$(field "$OUT" "d['reason']")" in "Log-Schutz: "*) ok ;; *) bad "Antigravity: write_to_file, Grund aus protect-logs.sh" "$OUT" ;; esac
+agy_tool write_to_file "{'TargetFile':$TL,'CodeContent':'zweite Zeile\n','Append':True}" allow "write_to_file mit Append ans Tageslog"
+agy_tool write_to_file "{'TargetFile':P+'/src/alt.ts','CodeContent':'x','Overwrite':False}" allow "write_to_file neue Datei"
+agy_tool replace_file_content "{'TargetFile':$TL,'ReplacementChunks':[{'TargetContent':'erste Zeile','ReplacementContent':'geändert','AllowMultiple':False,'StartLine':1,'EndLine':1}]}" deny "replace_file_content ändert eine Zeile im Tageslog"
+agy_tool replace_file_content "{'TargetFile':$TL,'ReplacementChunks':[{'TargetContent':'erste Zeile\n','ReplacementContent':'erste Zeile\nzweite Zeile\n'}]}" allow "replace_file_content hängt ans Tageslog an"
+agy_tool replace_file_content "{'TargetFile':$TL,'TargetContent':'erste Zeile','ReplacementContent':'geändert'}" deny "replace_file_content, ältere flache Form"
+agy_tool replace_file_content "{'TargetFile':P+'/README.md','ReplacementChunks':[{'TargetContent':'hallo','ReplacementContent':'servus'}]}" allow "replace_file_content README.md"
+agy_tool multi_replace_file_content "{'TargetFile':$TL,'ReplacementChunks':[{'TargetContent':'erste','ReplacementContent':'erste'},{'TargetContent':'Zeile','ReplacementContent':'Satz'}]}" deny "multi_replace_file_content ändert das Tageslog"
+agy_tool multi_replace_file_content "{'TargetFile':P+'/README.md','ReplacementChunks':[{'TargetContent':'hallo','ReplacementContent':'servus'},{'TargetContent':'\n','ReplacementContent':'!\n'}]}" allow "multi_replace_file_content README.md"
+# Unlesbar heißt gesperrt, auch außerhalb der Logs.
+agy_tool multi_replace_file_content "{'TargetFile':P+'/README.md','ReplacementChunks':'kaputt'}" deny "multi_replace_file_content mit unlesbaren Ersetzungen"
+agy_tool replace_file_content "{'TargetFile':P+'/README.md','ReplacementChunks':[{'TargetContent':1,'ReplacementContent':'x'}]}" deny "replace_file_content mit Zahl statt Text"
+agy_tool replace_file_content "{'ReplacementChunks':[{'TargetContent':'a','ReplacementContent':'b'}]}" deny "replace_file_content ohne TargetFile"
+agy_tool write_to_file "{'TargetFile':P+'/README.md'}" deny "write_to_file ohne CodeContent"
+# send_command_input (und manage_task mit Input): Eingabe in ein laufendes Terminal ist ein Befehl.
+agy_tool send_command_input "{'CommandId':'c1','Input':'git reset --hard\n','WaitMs':1000}" deny "send_command_input mit git reset --hard"
+agy_tool send_command_input "{'CommandId':'c1','Input':'cat .env.local\n'}" deny "send_command_input liest .env.local"
+agy_tool send_command_input "{'CommandId':'c1','Input':'ls\n'}" allow "send_command_input mit ls"
+agy_tool send_command_input "{'CommandId':'c1','Terminate':True}" allow "send_command_input ohne Eingabe"
+agy_tool manage_task "{'Action':'send_input','TaskId':'t1','Input':'rm -rf ~'}" deny "manage_task send_input mit rm -rf ~"
+# grep_search: Dateimuster aus Includes gehen als glob an den Hook.
+agy_tool grep_search "{'SearchPath':P,'Query':'KEY','Includes':['.env*']}" deny "grep_search mit Includes .env*"
+agy_tool grep_search "{'SearchPath':P,'Query':'KEY','Includes':['*.md','**/.env.local']}" deny "grep_search, zweites Muster trifft .env.local"
+agy_tool grep_search "{'SearchPath':P,'Query':'KEY','Includes':['*.md','*.ts']}" allow "grep_search mit harmlosen Includes"
+agy_tool grep_search "{'SearchPath':P,'Query':'KEY','Includes':'.env'}" deny "grep_search mit Includes als Text"
+agy_tool grep_search "{'SearchPath':P,'Query':'KEY','Includes':['*.md']*21}" deny "grep_search mit mehr als 20 Includes"
+agy_tool grep_search "{'SearchPath':P,'Query':'KEY','Includes':['a]b']}" deny "grep_search mit unlesbarem Includes"
+# Größengrenze: über 32 KB wird ohne Prüfung gesperrt.
+CMD="echo $(printf '%040000d' 0)" agy_tool run_command "{'CommandLine':os.environ['CMD'],'Cwd':P}" deny "Befehl über 32 KB"
+case "$(field "$OUT" "d['reason']")" in *"32 KB"*) ok ;; *) bad "Antigravity: Grund nennt 32 KB" "$OUT" ;; esac
+# Lineares Dekodieren: knapp 32 KB voller Backslashes bleiben schnell (früher quadratisch).
+t0="$(date +%s)"
+CMD="echo $(printf '%07000d' 0 | sed 's/0/\\/g')" agy_tool run_command "{'CommandLine':os.environ['CMD'],'Cwd':P}" allow "7000 Backslashes"
+[ $(( $(date +%s) - t0 )) -le 4 ] && ok || bad "Antigravity: 7000 Backslashes in höchstens 4 Sekunden" "$(( $(date +%s) - t0 )) s"
+# Eigenes Zeitlimit: hängt der innere Hook, sperrt der Adapter, bevor Antigravity aufgibt.
+grep -q '^ZEITLIMIT=8$' "$PROJ/.claude/hooks/antigravity-adapter.sh" && ok || bad "Antigravity: Zeitlimit 8 Sekunden"
+min_to="$($PY_CMD -c "import json,sys; d=json.load(open(sys.argv[1])); print(min(h.get('timeout',0) for v in d.values() for g in v.get('PreToolUse',[]) for h in g['hooks']))" "$AGY")"
+[ "$min_to" -gt 8 ] && ok || bad "Antigravity: timeout in hooks.json über dem Zeitlimit des Adapters" "$min_to"
+mkdir -p "$WORK/haengt/hooks"
+cp "$ROOT/.claude/hooks/antigravity-adapter.sh" "$ROOT/.claude/hooks/find-python.sh" "$WORK/haengt/hooks/"
+printf '%s\n' '#!/usr/bin/env bash' 'sleep 30' >"$WORK/haengt/hooks/block-dangerous-commands.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'sleep 30' >"$WORK/haengt/hooks/protect-logs.sh"
+t0="$(date +%s)"
+OUT="$(printf '{"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}}}' | OM_HOOK_ZEITLIMIT=1 bash "$WORK/haengt/hooks/antigravity-adapter.sh" pre-tool 2>&1)"
+dauer=$(( $(date +%s) - t0 ))
+case "$(field "$OUT" "d['decision'] + ' ' + d['reason']")" in "deny "*"länger als 1 Sekunden"*) ok ;; *) bad "Antigravity: hängender Hook wird zu deny" "$OUT" ;; esac
+[ "$dauer" -le 4 ] && ok || bad "Antigravity: Wächter beendet den Hook nach dem Zeitlimit" "$dauer s"
+t0="$(date +%s)"
+OUT="$(printf '{"toolCall":{"name":"edit_file","args":{"Path":"/x/README.md","Target":"a","Replacement":"b"}}}' | OM_HOOK_ZEITLIMIT=1 bash "$WORK/haengt/hooks/antigravity-adapter.sh" pre-edit 2>&1)"
+case "$(field "$OUT" "d['decision'] + ' ' + d['reason']")" in "deny Log-Schutz: "*"länger als 1 Sekunden"*) ok ;; *) bad "Antigravity: hängender Log-Schutz wird zu deny" "$OUT" ;; esac
+[ $(( $(date +%s) - t0 )) -le 4 ] && ok || bad "Antigravity: Wächter auch bei pre-edit"
 
 # Welche Shell Antigravity unter Windows nimmt, ist nicht dokumentiert. Die Befehle sind
 # deshalb shell-neutral (Git-Alias, keine Zeichen, die cmd.exe oder PowerShell auswerten)
@@ -274,6 +331,10 @@ const cases = [
   ["read", { path: "README.md" }, false],
   ["grep", { pattern: "KEY", path: ".env" }, true],
   ["grep", { pattern: "KEY" }, false],
+  ["grep", { pattern: "KEY", glob: ".env*" }, true],
+  ["grep", { pattern: "KEY", path: ".", glob: "**/.env.local" }, true],
+  ["grep", { pattern: "KEY", glob: "*.md" }, false],
+  ["bash", { command: "echo " + "a".repeat(40000) }, true],
   ["edit", { path: ".env.local", edits: [{ oldText: "a", newText: "b" }] }, false],
   // Log-Schutz für write und edit; cwd ist brainstorms/, Pfade wie bei Pi relativ dazu.
   ["write", { path: "tageslog/2026-12-01.md", content: "neu\n" }, true],
@@ -326,8 +387,14 @@ same(ext.hookPath("C:\\Users\\Jürgen Müller\\Lehrgang KI"),
   same(JSON.parse(calls[0].opts.input).tool_name, "Bash", "Windows: PowerShell-Befehl geht als Bash an den Hook");
   same(calls[0].opts.env.HOOK_AUSGABE, "", "HOOK_AUSGABE aus der Shell wird für den Hook geleert");
   same(ext.check(cwd, "bash", { command: "git status" }, { bash: () => gitBash, spawn: spawn(0) }), undefined, "Windows: Exitcode 0 lässt durch");
-  same(ext.check(cwd, "bash", { command: "git reset --hard" }, { bash: () => gitBash, spawn: spawn(null, { error: new Error("ENOENT") }) }),
-    undefined, "Windows: bash startet nicht, Aufruf bleibt offen");
+  same(/lief nicht zu Ende/.test(ext.check(cwd, "bash", { command: "git status" }, { bash: () => gitBash, spawn: spawn(null, { error: new Error("ENOENT") }) }) || ""),
+    true, "bash startet nicht: Aufruf wird gesperrt");
+  same(/lief nicht zu Ende/.test(ext.check(cwd, "bash", { command: "git status" }, { bash: () => gitBash, spawn: spawn(null, { signal: "SIGTERM", error: Object.assign(new Error("spawnSync bash ETIMEDOUT"), { code: "ETIMEDOUT" }) }) }) || ""),
+    true, "Zeitlimit überschritten: Aufruf wird gesperrt");
+  same(/lief nicht zu Ende/.test(ext.check(cwd, "bash", { command: "git status" }, { bash: () => gitBash, spawn: spawn(null, { signal: "SIGKILL" }) }) || ""),
+    true, "Hook durch Signal beendet: Aufruf wird gesperrt");
+  same(calls[0].opts.timeout > 0 && calls[0].opts.timeout <= 10000, true, "spawnSync mit Zeitlimit");
+  same(/32 KB/.test(ext.check(cwd, "bash", { command: "x".repeat(33000) }, { bash: () => gitBash, spawn: spawn(0) }) || ""), true, "über 32 KB gesperrt, ohne Start");
   same(ext.check(cwd, "bash", { command: "git reset --hard" }, { bash: () => undefined, spawn: spawn(2) }), undefined, "ohne bash kein Start");
 }
 for (const [toolName, input, blocked] of cases) {
@@ -377,7 +444,7 @@ else
   cp "$ROOT/.opencode/plugins/schutz-hooks.js" "$WORK/oc-plugin.mjs"
   cat > "$WORK/oc-test.mjs" <<'JS'
 import { pathToFileURL } from "node:url";
-const [file, dir] = process.argv.slice(2);
+const [file, dir, kaputt] = process.argv.slice(2);
 const mod = await import(pathToFileURL(file).href);
 const plugin = mod.default;
 const same = (got, want, label) => console.log(got === want ? "ok" : `FAIL ${label}: ${got} statt ${want}`);
@@ -408,6 +475,7 @@ const cases = [
   ["apply_patch", { patchText: patch("*** Update File: brainstorms/tageslog/2026-12-01.md\n@@\n-erste Zeile\n+geändert") }, "Log-Schutz"],
   ["apply_patch", { patchText: patch("*** Add File: src/b.ts\n+x") }, ""],
   ["webfetch", { url: "https://example.com" }, ""],
+  ["bash", { command: "echo " + "a".repeat(40000) }, "32 KB"],
 ];
 const tryTool = async (tool, args) => {
   try {
@@ -441,8 +509,19 @@ same(findBash("darwin", {}, () => false), "bash", "macOS: bash aus dem PATH");
 same(findBash("win32", { ProgramFiles: "C:\\Program Files", PATH: "" }, fs("C:\\Program Files\\Git\\bin\\bash.exe")),
   "C:\\Program Files\\Git\\bin\\bash.exe", "Windows: Git Bash unter Program Files");
 same(findBash("win32", { PATH: "C:\\Windows\\System32" }, fs("C:\\Windows\\System32\\bash.exe")), undefined, "Windows: bash.exe von WSL zählt nicht");
+// Hook endet ohne Exitcode (durch Signal beendet, wie nach dem Zeitlimit): sperren.
+{
+  const tot = await plugin.server({ directory: kaputt, worktree: kaputt });
+  let why = "";
+  try { await tot["tool.execute.before"]({ tool: "bash", sessionID: "s1", callID: "c1" }, { args: { command: "git status" } }); }
+  catch (e) { why = String(e && e.message); }
+  same(/lief nicht zu Ende/.test(why), true, "Hook ohne Exitcode sperrt");
+}
 JS
-  out="$(node "$WORK/oc-test.mjs" "$WORK/oc-plugin.mjs" "$PROJ" 2>&1)"
+  # Projekt, dessen Hook sich selbst mit einem Signal beendet (Exitcode null in spawnSync).
+  mkdir -p "$WORK/oc-kaputt/.claude/hooks"
+  printf '%s\n' '#!/usr/bin/env bash' 'kill -KILL $$' >"$WORK/oc-kaputt/.claude/hooks/block-dangerous-commands.sh"
+  out="$(node "$WORK/oc-test.mjs" "$WORK/oc-plugin.mjs" "$PROJ" "$WORK/oc-kaputt" 2>&1)"
   while IFS= read -r line; do
     case "$line" in ok) ok ;; *) bad "OpenCode: $line" ;; esac
   done <<EOF

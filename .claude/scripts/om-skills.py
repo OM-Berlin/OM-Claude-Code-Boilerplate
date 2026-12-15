@@ -1,0 +1,186 @@
+# Python-Teil von om-skills.sh (nur JSON lesen und schreiben, Netz nur bei lsremote).
+# Aufruf: python3 om-skills.py <modus> [argumente]; die Modi stehen unten der Reihe nach.
+# Ausgelagert, damit om-skills.sh unter 800 Zeilen bleibt. Nur Standardbibliothek.
+# Exitcodes: 0 gut, 1 nein (plugin-claude, lsremote), 3 Eingabe nicht lesbar,
+# 4 unzulässiger Skill-Name (Name passt nicht zu ^[a-z0-9][a-z0-9-]*$).
+# Tests: bash .claude/hooks/tests/test-om-skills.sh
+import json, os, re, subprocess, sys, tempfile
+mode = sys.argv[1]
+
+# Erlaubte Skill-Namen: Kleinbuchstaben, Ziffern, Bindestrich, nicht mit Bindestrich am Anfang.
+# Namen kommen aus fremden Quellen (Matts plugin.json, Stempel, Lock-Datei) und landen in
+# Befehlszeilen, Pfaden und der Ausgabe von check.
+NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+def name_ok(n):
+    return isinstance(n, str) and NAME.fullmatch(n) is not None
+
+def unzulaessig(quelle):
+    # Der Name selbst wird nie ausgegeben (er könnte Steuerzeichen oder Shell-Text enthalten).
+    sys.stderr.write("Fehler: unzulässiger Skill-Name in %s (erlaubt: a-z, 0-9, Bindestrich)\n" % quelle)
+    sys.exit(4)
+
+def laden():
+    try:
+        return json.load(sys.stdin)
+    except Exception:
+        sys.exit(3)
+
+def norm(quelle):
+    q = quelle or ""
+    for p in ("https://github.com/", "http://github.com/", "git@github.com:", "ssh://git@github.com/"):
+        if q.startswith(p):
+            q = q[len(p):]
+    return q[:-4] if q.endswith(".git") else q
+
+if mode == "plugin-claude":
+    d = laden()
+    if not isinstance(d, list):
+        sys.exit(3)
+    for e in d:
+        if not (isinstance(e, dict) and e.get("id") == sys.argv[2] and e.get("enabled") is True):
+            continue
+        # scope project/local zählt nur für dieses Projekt (realpath-Vergleich), user immer.
+        if e.get("scope") in ("project", "local"):
+            pp = e.get("projectPath")
+            if not (isinstance(pp, str) and pp and os.path.realpath(pp) == os.path.realpath(sys.argv[3])):
+                continue
+        sys.exit(0)
+    sys.exit(1)
+elif mode == "mkt-claude":
+    d = laden()
+    if not isinstance(d, list):
+        sys.exit(3)
+    for e in d:
+        if isinstance(e, dict) and e.get("name") == sys.argv[2]:
+            ist = e.get("repo") or e.get("url") or e.get("path") or e.get("source") or ""
+            print("bekannt\t%s\t%s" % (norm(ist), e.get("ref") or ""))
+            sys.exit(0)
+    print("unbekannt")
+elif mode == "doppelt-codex":
+    # Codex-Plugins, die dieselben Skills noch einmal liefern: gibt die gesuchten pluginIds aus,
+    # die installiert sind (aktiv oder nicht; auch ein deaktiviertes kommt per Klick zurück).
+    d = laden()
+    items = d.get("installed") if isinstance(d, dict) else None
+    if not isinstance(items, list):
+        sys.exit(3)
+    gesucht = sys.argv[2:]
+    for e in items:
+        if isinstance(e, dict) and e.get("pluginId") in gesucht and e.get("installed"):
+            print(e["pluginId"])
+elif mode == "doppelt-agy":
+    # agy plugin list --json: Liste von Objekten mit name (Doku plugins.md, Stand 15.12.2026).
+    d = laden()
+    if not isinstance(d, list):
+        sys.exit(3)
+    gesucht = sys.argv[2:]
+    for e in d:
+        if isinstance(e, dict) and e.get("name") in gesucht:
+            print(e["name"])
+elif mode == "plugin-skills":
+    # Matts plugin.json: "skills" ist eine Liste von Pfaden wie ./skills/engineering/tdd.
+    d = laden()
+    items = d.get("skills") if isinstance(d, dict) else None
+    if not isinstance(items, list):
+        sys.exit(3)
+    namen = [os.path.basename(str(p).rstrip("/")) for p in items if isinstance(p, str) and p.strip()]
+    if not namen:
+        sys.exit(3)
+    if not all(name_ok(n) for n in namen):
+        unzulaessig("Matts plugin.json")
+    print("\n".join(namen))
+elif mode == "lock-matt":
+    # ~/.agents/.skill-lock.json: je Skill source, ref (nur wenn gepinnt). Ausgabe: name<TAB>ref
+    try:
+        with open(sys.argv[2], encoding="utf-8") as f:
+            skills = json.load(f).get("skills") or {}
+    except Exception:
+        sys.exit(0)
+    for name, e in sorted(skills.items()):
+        if isinstance(e, dict) and str(e.get("source") or "").lower() == "mattpocock/skills":
+            if not name_ok(name):
+                sys.stderr.write("Hinweis: Eintrag mit unzulässigem Namen in der Lock-Datei übersprungen\n")
+                continue
+            print("%s\t%s" % (name, e.get("ref") or ""))
+elif mode == "stempel-lesen":
+    # Ausgabe Zeile 1: Tage seit dem letzten erfolgreichen update (oder "nie"), danach die
+    # gemerkte Matt-Liste, ein Name je Zeile.
+    import datetime
+    try:
+        with open(sys.argv[2], encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        d = {}
+    erfolg = d.get("letzterErfolg") if isinstance(d, dict) else None
+    try:
+        utc = datetime.timezone.utc
+        t = datetime.datetime.strptime(erfolg, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=utc)
+        print(max(0, (datetime.datetime.now(utc) - t).days))
+    except Exception:
+        print("nie")
+    liste = d.get("mattSkills") if isinstance(d, dict) else None
+    if isinstance(liste, list):
+        if not all(name_ok(n) for n in liste):
+            unzulaessig("~/.agents/.om-skills-update.json")
+        for n in liste:
+            print(n)
+elif mode == "stempel-schreiben":
+    # argv: datei ergebnis meldung neu entfallen liste (Listen mit Leerzeichen getrennt; liste leer =
+    # alte Liste behalten). letzterErfolg bleibt bei einem Fehler stehen.
+    import datetime
+    pfad, ergebnis, meldung, neu, entfallen, liste = sys.argv[2:8]
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            alt = json.load(f)
+        if not isinstance(alt, dict):
+            alt = {}
+    except Exception:
+        alt = {}
+    neue_liste = liste.split()
+    if not all(name_ok(n) for n in neue_liste + neu.split() + entfallen.split()):
+        unzulaessig("der neuen Liste für den Stempel")
+    alte_liste = alt.get("mattSkills")
+    if not (isinstance(alte_liste, list) and all(name_ok(n) for n in alte_liste)):
+        alte_liste = None
+    jetzt = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    d = {
+        "letzterVersuch": jetzt,
+        "letzterErfolg": jetzt if ergebnis == "ok" else alt.get("letzterErfolg"),
+        "ergebnis": ergebnis,
+        "meldung": meldung,
+        "neu": neu.split(),
+        "entfallen": entfallen.split(),
+        "mattSkills": neue_liste if neue_liste else alte_liste,
+    }
+    ordner = os.path.dirname(pfad) or "."
+    os.makedirs(ordner, exist_ok=True)
+    # Eigene Temp-Datei je Prozess (mkstemp), dann atomar ersetzen: zwei Läufe zugleich
+    # schreiben nie in dieselbe Zwischendatei.
+    fd, tmp = tempfile.mkstemp(dir=ordner, prefix=".om-skills-update.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(d, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        os.replace(tmp, pfad)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+elif mode == "cfg-profil":
+    try:
+        with open(sys.argv[2], encoding="utf-8") as f:
+            wert = json.load(f).get("skillProfil")
+    except Exception:
+        wert = None
+    print(wert if isinstance(wert, str) else "")
+elif mode == "lsremote":
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        r = subprocess.run(["git", "ls-remote", sys.argv[2], "HEAD"], env=env, timeout=15,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sys.exit(0 if r.returncode == 0 else 1)
+    except Exception:
+        sys.exit(1)
+sys.exit(0)

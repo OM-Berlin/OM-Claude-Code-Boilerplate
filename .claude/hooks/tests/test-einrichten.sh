@@ -185,7 +185,7 @@ grep -q "Kein Terminal" "$WORK/sk-leise.out" && grep -q "install --profil kunde 
 grep -q "^npx" "$WORK/sk-leise.log" && bad "ohne Terminal: keine Installation erwartet" || ok
 # Antwort j: genau ein Aufruf der skills-CLI in den gemeinsamen Ordner, nie codex plugin add.
 skills_lauf ja 1 j
-[ "$(grep -c "^npx --yes skills@latest add mattpocock/skills -g " "$WORK/sk-ja.log")" = 1 ] \
+[ "$(grep -c "^npx --yes skills@1.11.0 add mattpocock/skills -g " "$WORK/sk-ja.log")" = 1 ] \
   && ok || bad "Antwort j: genau ein npx skills add mattpocock/skills -g erwartet" "$(cat "$WORK/sk-ja.log")"
 grep "^npx" "$WORK/sk-ja.log" | grep -q -- "--skill grilling" && ok || bad "Antwort j: Skill grilling fehlt im Aufruf"
 grep -q "plugin add\|marketplace add" "$WORK/sk-ja.log" && bad "Antwort j: nie codex plugin add" || ok

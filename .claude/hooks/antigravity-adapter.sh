@@ -9,13 +9,21 @@
 #   bash antigravity-adapter.sh pre-edit        Log-Schutz für write_file und edit_file (protect-logs.sh)
 #   bash antigravity-adapter.sh post-edit       Formatierer nach write_file und edit_file (format-after-edit.sh)
 #
-# Antigravity -> Claude Code:
-#   run_command  { CommandLine }  -> Bash { command }
-#   read_file    { Path }         -> Read { file_path }
-#   view_file    { AbsolutePath } -> Read { file_path }      (alter Name, als Rückfall)
-#   grep_search  { SearchPath }   -> Grep { path }           (alter Name, als Rückfall)
+# Antigravity -> Claude Code (alte Namen bleiben als Rückfall; Feldnamen am 15.12.2026 im
+# Programm agy 1.5.31 mit strings nachgesehen):
+#   run_command        { CommandLine }          -> Bash { command }
+#   send_command_input { Input }, manage_task { Input } -> Bash { command } (Eingabe in ein
+#                      laufendes Terminal wirkt wie ein Befehl)
+#   read_file          { Path }                 -> Read { file_path }
+#   view_file          { AbsolutePath }         -> Read { file_path }      (alter Name)
+#   grep_search        { SearchPath, Includes } -> Grep { path }, je Eintrag aus Includes
+#                      Grep { glob } (alter Name; höchstens 20 Einträge, sonst Sperre)
 #   edit_file    { Path, Target, Replacement } -> Edit { file_path, old_string, new_string }
 #   write_file   { Path, Content }             -> Write { file_path, content }
+#   write_to_file { TargetFile, CodeContent }  -> Write (alter Name; Append wie bei write_file)
+#   replace_file_content, multi_replace_file_content
+#                { TargetFile, ReplacementChunks: [{ TargetContent, ReplacementContent,
+#                  AllowMultiple }] } -> MultiEdit { file_path, edits } (alte Namen)
 #   write_file   mit Append=true auf eine Datei mit Inhalt -> Edit { old_string: alter Inhalt,
 #                new_string: alter Inhalt + Content }. So gilt Anhängen an ein Tageslog als
 #                Ergänzung, Überschreiben (Overwrite) als Write wie bei Claude Code.
@@ -30,6 +38,13 @@
 # nicht "aus" ist). Lässt sich der Aufruf nicht lesen, sperrt der Adapter.
 # Formatierer: Antwort immer {}; ein Fehler beim Formatieren hält Antigravity nie auf.
 #
+# Grenzen gegen Umgehung über die Zeit (Antigravity lässt bei Zeitüberschreitung durch):
+# - pre-tool sperrt Aufrufe über 32 KB ohne Prüfung (Befehle, Pfade). Dateiinhalte bei
+#   pre-edit sind davon ausgenommen; die liest Python in linearer Zeit.
+# - Jeder innere Hook läuft mit eigenem Zeitlimit (8 Sekunden, unter dem timeout aus
+#   .agents/hooks.json). Wird es überschritten, beendet ein Wächter den Hook, und der
+#   Adapter sperrt. OM_HOOK_ZEITLIMIT (1 bis 8 Sekunden) ersetzt den Wert, nur für Tests.
+#
 # Tests: bash .claude/hooks/tests/test-harness-hooks.sh
 # bash, sed, tr und awk, für den Log-Schutz Python 3; bash 3.2 kompatibel (macOS).
 set -uo pipefail
@@ -38,6 +53,9 @@ export LC_ALL=C
 
 HOOKS="$(cd "$(dirname "$0")" && pwd)"
 payload="$(tr '\r\n' '  ')"
+GRENZE=32768
+ZEITLIMIT=8
+case "${OM_HOOK_ZEITLIMIT:-}" in [1-8]) ZEITLIMIT="$OM_HOOK_ZEITLIMIT" ;; esac
 
 # Roher String-Wert zu einem JSON-Schlüssel. Escapes bleiben stehen, damit der Wert
 # unverändert in neues JSON passt.
@@ -53,41 +71,43 @@ raw_json() {
 # und der Aufruf wird abgelehnt. Sonst käme "git reset --hard" als U+0026-Kette
 # unerkannt durch. Im Quelltext steht kein Backslash-u, damit nichts davon selbst
 # als Escape gelesen wird: BS ist ein einzelner Backslash.
+# Linear wie im Basis-Hook: Der Text wird einmal an jedem Backslash in Stücke geteilt (read
+# mit IFS). Abschneiden je Backslash wäre in bash 3.2 quadratisch, und Tausende Backslashes
+# trieben den Adapter über das Zeitlimit von Antigravity (dann lässt es durch). Jedes Stück
+# hinter einem einleitenden Backslash beginnt mit dem Escape-Zeichen; ein leeres Stück heißt
+# Backslash-Backslash, und das Stück danach ist gewöhnlicher Text.
 BS='\'
 DECODED=""
 UNREADABLE=0
 json_decode() {
-  local s="$1" out="" pre hex c
+  local p hex c first=1 esc=1 IFS
+  local -a parts buf
   UNREADABLE=0
-  while [ -n "$s" ]; do
-    pre="${s%%"$BS"*}"
-    out="$out$pre"
-    s="${s#"$pre"}"
-    [ -n "$s" ] || break
-    case "$s" in
-      "$BS"u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]*)
-        hex="${s:2:4}"
+  buf=()
+  IFS="$BS" read -r -a parts <<<"${1}x" # x: damit ein Backslash am Ende sein Stück behält
+  for p in "${parts[@]}"; do
+    if [ "$first" = 1 ]; then first=0; buf+=("$p"); continue; fi
+    if [ "$esc" = 0 ]; then buf+=("$p"); esc=1; continue; fi
+    case "$p" in
+      "") buf+=("$BS"); esc=0 ;; # Backslash-Backslash
+      n*) buf+=($'\n'"${p:1}") ;;
+      [trbf]*) buf+=(" ${p:1}") ;;
+      \"* | /*) buf+=("$p") ;;
+      u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]*)
+        hex="${p:1:4}"
         case "$hex" in
-          00[0-7][0-9a-fA-F])
-            if [ "$hex" = "0000" ]; then
-              UNREADABLE=1
-            else
-              printf -v c "${BS}x${hex:2:2}"
-              out="$out$c"
-            fi ;;
-          *) UNREADABLE=1 ;;
+          0000) UNREADABLE=1; c="" ;;
+          00[0-7][0-9a-fA-F]) printf -v c "${BS}x${hex:2:2}" ;;
+          *) UNREADABLE=1; c="" ;;
         esac
-        s="${s:6}" ;;
-      "$BS"u*) UNREADABLE=1; s="${s:2}" ;;
-      "$BS$BS"*) out="$out$BS"; s="${s:2}" ;;
-      "$BS\""*) out="$out\""; s="${s:2}" ;;
-      "$BS"/*) out="$out/"; s="${s:2}" ;;
-      "$BS"n*) out="$out"$'\n'; s="${s:2}" ;;
-      "$BS"[trbf]*) out="$out "; s="${s:2}" ;;
-      *) out="$out$BS"; s="${s:1}" ;;
+        buf+=("$c${p:5}") ;;
+      u*) UNREADABLE=1; buf+=("${p:1}") ;;
+      *) buf+=("$BS$p") ;; # unbekanntes Escape bleibt, wie es ist
     esac
   done
-  DECODED="$out"
+  IFS=""
+  DECODED="${buf[*]}"
+  DECODED="${DECODED%x}"
 }
 
 # Text als JSON-String (ohne die äußeren Anführungszeichen).
@@ -109,7 +129,64 @@ deny() {
   exit 0
 }
 
-# Übersetzt write_file und edit_file in einen Aufruf wie bei Claude Code (JSON auf stdout).
+# hook_mit_zeitlimit <hook> <json>: startet .claude/hooks/<hook> mit dem JSON auf stdin und
+# höchstens ZEITLIMIT Sekunden. Setzt RC (Exitcode), REASON (stderr) und ZEIT_UM (1, wenn der
+# Wächter den Hook beenden musste). macOS hat kein GNU timeout: Der Wächter ist ein eigener
+# Hintergrundprozess, der alle 0,2 Sekunden nachsieht und am Ende den Hook samt Kindern beendet.
+# Alle Kanäle des Hooks und des Wächters gehen in Dateien, damit Antigravity nicht auf sie wartet.
+hook_mit_zeitlimit() {
+  local hook="$1" eingabe="$2" tmp pid waechter
+  RC=1; REASON=""; ZEIT_UM=0
+  # Ohne sleep und rm (sehr knapper PATH) kein Wächter: dann wie früher direkt, das Zeitlimit
+  # aus .agents/hooks.json bleibt die Grenze.
+  if ! command -v sleep >/dev/null 2>&1 || ! command -v rm >/dev/null 2>&1; then
+    REASON="$(printf '%s' "$eingabe" | HOOK_AUSGABE= CLAUDE_PROJECT_DIR="$root" bash "$HOOKS/$hook" 2>&1 >/dev/null)"
+    RC=$?
+    return 0
+  fi
+  tmp="${TMPDIR:-/tmp}/om-agy.$$.$RANDOM$RANDOM"
+  ( set -C; : >"$tmp" ) 2>/dev/null || return 0
+  printf '%s' "$eingabe" >"$tmp.in"
+  HOOK_AUSGABE= CLAUDE_PROJECT_DIR="$root" bash "$HOOKS/$hook" <"$tmp.in" >/dev/null 2>"$tmp" &
+  pid=$!
+  (
+    i=0
+    while [ "$i" -lt $((ZEITLIMIT * 5)) ]; do
+      kill -0 "$pid" 2>/dev/null || exit 0
+      sleep 0.2
+      i=$((i + 1))
+    done
+    : >"$tmp.zeit"
+    pkill -KILL -P "$pid" 2>/dev/null
+    kill -KILL "$pid" 2>/dev/null
+  ) </dev/null >/dev/null 2>&1 &
+  waechter=$!
+  wait "$pid" 2>/dev/null
+  RC=$?
+  kill "$waechter" 2>/dev/null
+  wait "$waechter" 2>/dev/null
+  [ -f "$tmp.zeit" ] && ZEIT_UM=1
+  REASON="$(<"$tmp")"
+  rm -f "$tmp" "$tmp.in" "$tmp.zeit"
+}
+
+# pruefe <json>: block-dangerous-commands.sh mit Zeitlimit; sperrt, wenn der Hook sperrt oder
+# nicht sauber endet. Kehrt nur zurück, wenn der Aufruf erlaubt ist.
+pruefe() {
+  hook_mit_zeitlimit block-dangerous-commands.sh "$1"
+  if [ "$ZEIT_UM" = 1 ]; then
+    deny "Gesperrt vom Adapter antigravity-adapter.sh: Der Hook block-dangerous-commands.sh brauchte länger als $ZEITLIMIT Sekunden, deshalb ist der Aufruf gesperrt."
+  elif [ "$RC" -eq 2 ]; then
+    deny "$REASON"
+  elif [ "$RC" -ne 0 ]; then
+    deny "Gesperrt vom Adapter antigravity-adapter.sh: Der Hook block-dangerous-commands.sh konnte den Aufruf nicht prüfen (Exitcode $RC)."
+  fi
+}
+
+UNICODE_GRUND="Gesperrt vom Adapter antigravity-adapter.sh: Der Aufruf enthält eine Unicode-Schreibweise (Backslash, u und vier Ziffern), die sich nicht sicher prüfen lässt. Schreib den Befehl oder den Pfad mit normalen Zeichen."
+
+# Übersetzt die Schreibwerkzeuge (write_file, edit_file und die alten Namen) in einen Aufruf
+# wie bei Claude Code (JSON auf stdout).
 # Erstes Argument: Projektordner. Jeder Fehler endet mit Exitcode 1, der Adapter sperrt dann.
 UEBERSETZER='
 import json, os, sys
@@ -117,21 +194,46 @@ root = sys.argv[1]
 d = json.loads(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
 call = d["toolCall"]
 name, a = call["name"], call["args"]
-path = a["Path"]
+if name in ("edit_file", "write_file"):
+    path = a["Path"]
+elif name in ("write_to_file", "replace_file_content", "multi_replace_file_content"):
+    path = a["TargetFile"]
+else:
+    sys.exit(1)
+if not isinstance(path, str) or not path:
+    sys.exit(1)
 if name == "edit_file":
     tool, ti = "Edit", {"file_path": path, "old_string": a["Target"], "new_string": a["Replacement"]}
-elif name == "write_file":
-    tool, ti = "Write", {"file_path": path, "content": a["Content"]}
+elif name in ("write_file", "write_to_file"):
+    inhalt = a["Content"] if name == "write_file" else a["CodeContent"]
+    tool, ti = "Write", {"file_path": path, "content": inhalt}
     if a.get("Append") is True:
         voll = path if os.path.isabs(path) else os.path.join(root, path)
         if os.path.exists(voll):
             with open(voll, "rb") as f:
                 alt = f.read().decode("utf-8", "surrogateescape")
             if alt:
-                tool, ti = "Edit", {"file_path": path, "old_string": alt, "new_string": alt + a["Content"]}
+                tool, ti = "Edit", {"file_path": path, "old_string": alt, "new_string": alt + inhalt}
 else:
-    sys.exit(1)
-if not path or not all(isinstance(v, str) for v in ti.values()):
+    # replace_file_content und multi_replace_file_content: Liste von Ersetzungen. Ältere
+    # Fassungen schicken TargetContent und ReplacementContent direkt in args.
+    chunks = a.get("ReplacementChunks")
+    if chunks is None and "TargetContent" in a:
+        chunks = [{"TargetContent": a["TargetContent"], "ReplacementContent": a.get("ReplacementContent")}]
+    if isinstance(chunks, str):
+        chunks = json.loads(chunks)
+    if not isinstance(chunks, list) or not chunks:
+        sys.exit(1)
+    edits = []
+    for c in chunks:
+        if not isinstance(c, dict):
+            sys.exit(1)
+        alt, neu = c.get("TargetContent"), c.get("ReplacementContent")
+        if not isinstance(alt, str) or not isinstance(neu, str):
+            sys.exit(1)
+        edits.append({"old_string": alt, "new_string": neu, "replace_all": c.get("AllowMultiple") is True})
+    tool, ti = "MultiEdit", {"file_path": path, "edits": edits}
+if not all(isinstance(v, (str, list)) for v in ti.values()):
     sys.exit(1)
 sys.stdout.write(json.dumps({"tool_name": tool, "cwd": root, "tool_input": ti}))
 '
@@ -146,9 +248,14 @@ case "${1:-}" in
     fi
     ;;
   pre-tool)
+    if [ "${#payload}" -gt "$GRENZE" ]; then
+      deny "Gesperrt vom Adapter antigravity-adapter.sh: Der Aufruf ist größer als 32 KB (${#payload} Bytes) und wird nicht geprüft. Teil den Befehl auf oder leg lange Inhalte in eine Datei."
+    fi
     tool="" field="" key=""
     if [ -n "$(raw_json CommandLine)" ]; then
       tool="Bash"; field="command"; key="CommandLine"
+    elif [ -n "$(raw_json Input)" ]; then
+      tool="Bash"; field="command"; key="Input"
     elif [ -n "$(raw_json AbsolutePath)" ]; then
       tool="Read"; field="file_path"; key="AbsolutePath"
     elif [ -n "$(raw_json Path)" ]; then
@@ -158,21 +265,37 @@ case "${1:-}" in
     fi
     if [ -n "$key" ]; then
       json_decode "$(raw_json "$key")"
-      if [ "$UNREADABLE" = 1 ]; then
-        printf '{"decision":"deny","reason":"%s"}\n' "$(json_escape "Gesperrt vom Adapter antigravity-adapter.sh: Der Aufruf enthält eine Unicode-Schreibweise (Backslash, u und vier Ziffern), die sich nicht sicher prüfen lässt. Schreib den Befehl oder den Pfad mit normalen Zeichen.")"
-        exit 0
-      fi
-      claude="{\"tool_name\":\"$tool\",\"tool_input\":{\"$field\":\"$(json_escape "$DECODED")\"}}"
-      reason="$(printf '%s' "$claude" | HOOK_AUSGABE= CLAUDE_PROJECT_DIR="$root" bash "$HOOKS/block-dangerous-commands.sh" 2>&1 >/dev/null)"
-      rc=$?
-      if [ "$rc" -eq 2 ]; then
-        printf '{"decision":"deny","reason":"%s"}\n' "$(json_escape "$reason")"
-        exit 0
-      elif [ "$rc" -ne 0 ]; then
-        printf '{"decision":"deny","reason":"%s"}\n' "$(json_escape "Gesperrt vom Adapter antigravity-adapter.sh: Der Hook block-dangerous-commands.sh konnte den Aufruf nicht prüfen (Exitcode $rc).")"
-        exit 0
-      fi
+      [ "$UNREADABLE" = 0 ] || deny "$UNICODE_GRUND"
+      pruefe "{\"tool_name\":\"$tool\",\"tool_input\":{\"$field\":\"$(json_escape "$DECODED")\"}}"
     fi
+    # grep_search: Dateimuster aus Includes (Liste oder einzelner Text) als glob prüfen, je
+    # Eintrag ein Aufruf, weil der Hook ein Muster je Aufruf liest.
+    case "$payload" in
+      *'"Includes"'*)
+        liste="$(printf '%s' "$payload" | sed -E -n 's/.*"Includes"[[:space:]]*:[[:space:]]*\[([^]]*)\].*/\1/p' | head -n 1)"
+        einzeln="$(raw_json Includes)"
+        muster=()
+        if [ -n "$einzeln" ]; then
+          muster=("$einzeln")
+        else
+          rest="$liste"
+          eintrag_re='^[[:space:]]*"(([^"\\]|\\.)*)"[[:space:]]*,?(.*)$'
+          while [ -n "${rest//[[:space:]]/}" ]; do
+            [[ "$rest" =~ $eintrag_re ]] ||
+              deny "Gesperrt vom Adapter antigravity-adapter.sh: Die Dateimuster (Includes) lassen sich nicht lesen."
+            muster+=("${BASH_REMATCH[1]}")
+            rest="${BASH_REMATCH[3]}"
+            [ "${#muster[@]}" -le 20 ] ||
+              deny "Gesperrt vom Adapter antigravity-adapter.sh: Mehr als 20 Dateimuster (Includes) in einem Aufruf. Teil die Suche auf."
+          done
+        fi
+        for m in ${muster[@]+"${muster[@]}"}; do
+          json_decode "$m"
+          [ "$UNREADABLE" = 0 ] || deny "$UNICODE_GRUND"
+          pruefe "{\"tool_name\":\"Grep\",\"tool_input\":{\"glob\":\"$(json_escape "$DECODED")\"}}"
+        done
+        ;;
+    esac
     echo '{"decision":"allow"}'
     ;;
   pre-edit)
@@ -188,9 +311,11 @@ case "${1:-}" in
         lesbar=1
       fi
     fi
-    reason="$(printf '%s' "$claude" | HOOK_AUSGABE= CLAUDE_PROJECT_DIR="$root" bash "$HOOKS/protect-logs.sh" 2>&1 >/dev/null)"
-    rc=$?
-    if [ "$rc" -eq 2 ]; then
+    hook_mit_zeitlimit protect-logs.sh "$claude"
+    reason="$REASON"; rc=$RC
+    if [ "$ZEIT_UM" = 1 ]; then
+      deny "Log-Schutz: Der Hook protect-logs.sh brauchte länger als $ZEITLIMIT Sekunden, deshalb ist die Dateiänderung gesperrt."
+    elif [ "$rc" -eq 2 ]; then
       if [ "$lesbar" = 0 ] && [ -n "$PY_CMD" ]; then
         deny "Log-Schutz: Der Adapter antigravity-adapter.sh konnte den Aufruf nicht lesen, deshalb ist die Dateiänderung gesperrt."
       fi
@@ -201,8 +326,10 @@ case "${1:-}" in
     echo '{"decision":"allow"}'
     ;;
   post-edit)
-    if [ -n "$(raw_json Path)" ]; then
-      json_decode "$(raw_json Path)"
+    ziel="$(raw_json Path)"
+    [ -n "$ziel" ] || ziel="$(raw_json TargetFile)"
+    if [ -n "$ziel" ]; then
+      json_decode "$ziel"
       if [ "$UNREADABLE" = 0 ]; then
         printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$(json_escape "$DECODED")" |
           CLAUDE_PROJECT_DIR="$root" bash "$HOOKS/format-after-edit.sh" >/dev/null 2>&1

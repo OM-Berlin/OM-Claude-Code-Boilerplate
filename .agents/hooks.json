@@ -11,7 +11,7 @@
   "gefaehrliche-befehle": {
     "PreToolUse": [
       {
-        "matcher": "run_command|read_file|view_file|grep_search",
+        "matcher": "run_command|send_command_input|manage_task|read_file|view_file|grep_search",
         "hooks": [
           {
             "type": "command",
@@ -25,7 +25,7 @@
   "log-schutz": {
     "PreToolUse": [
       {
-        "matcher": "write_file|edit_file",
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
         "hooks": [
           {
             "type": "command",
@@ -39,7 +39,7 @@
   "formatierer": {
     "PostToolUse": [
       {
-        "matcher": "write_file|edit_file",
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
         "hooks": [
           {
             "type": "command",

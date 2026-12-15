@@ -10,6 +10,9 @@
 // der Hook ist als experimentell markiert und kann sich mit einer neuen Version ändern.
 //
 // OpenCode -> Claude Code:
+// Grenzen: Befehle, Pfade und Muster über 32 KB sperrt es ohne Prüfung. Endet der Hook nicht
+// (Zeitlimit 10 Sekunden) oder startet er nicht, sperrt es ebenfalls.
+//
 //   bash { command }               -> Bash { command }
 //   read { filePath }              -> Read { file_path }
 //   grep { path, include }         -> Grep { path, glob }
@@ -32,6 +35,8 @@ const HOOK = join(".claude", "hooks", "block-dangerous-commands.sh");
 const LOG_HOOK = join(".claude", "hooks", "protect-logs.sh");
 const HANDOFF_HOOK = join(".claude", "hooks", "list-recent-handoffs.sh");
 const BLOCKED_EXIT = 2;
+const MAX_BYTES = 32 * 1024;
+const TIMEOUT_MS = 10000;
 const WSL_DIRS = ["\\windows\\system32", "\\windows\\sysnative", "\\windows\\syswow64", "\\windowsapps"];
 
 // Pfad zu einem bash, das die Hook-Skripte ausführen kann, sonst undefined.
@@ -105,7 +110,7 @@ function runHook(root, hook, input, env) {
   return spawnSync(bash, [join(root, hook).replace(/\\/g, "/")], {
     input,
     encoding: "utf8",
-    timeout: 10000,
+    timeout: TIMEOUT_MS,
     // HOOK_AUSGABE=json aus der Shell ließe den Hook mit 0 enden: hier zählt der Exitcode.
     env: { ...process.env, CLAUDE_PROJECT_DIR: root, HOOK_AUSGABE: "", ...env },
   });
@@ -116,9 +121,21 @@ function check(cwd, tool, args) {
   const call = hookCall(tool, args, resolve(cwd));
   const root = call ? findRoot(cwd) : undefined;
   if (!call || !root) return undefined;
-  const run = runHook(root, call.hook, JSON.stringify(call.payload), {});
-  if (!run || run.status !== BLOCKED_EXIT) return undefined;
-  return (run.stderr || "").trim() || `Gesperrt vom Hook ${call.hook.split(/[\\/]/).pop()}`;
+  const name = call.hook.split(/[\\/]/).pop();
+  const payload = JSON.stringify(call.payload);
+  // Sehr lange Befehle bremsen die Prüfung in bash; nach dem Zeitlimit wäre sonst alles offen.
+  if (call.hook === HOOK && Buffer.byteLength(payload, "utf8") > MAX_BYTES) {
+    return "Gesperrt vom Plugin schutz-hooks: Der Aufruf ist größer als 32 KB und wird nicht geprüft. Teil den Befehl auf oder leg lange Inhalte in eine Datei.";
+  }
+  const run = runHook(root, call.hook, payload, {});
+  if (!run) return undefined;
+  // Kein Exitcode (Zeitlimit, Signal) oder Startfehler: Der Hook hat nicht geprüft, also sperren.
+  if (run.error || run.status === null) {
+    const why = run.error ? run.error.message : `Signal ${run.signal ?? "unbekannt"}`;
+    return `Gesperrt vom Plugin schutz-hooks: Der Hook ${name} lief nicht zu Ende (${why}), deshalb ist der Aufruf gesperrt.`;
+  }
+  if (run.status !== BLOCKED_EXIT) return undefined;
+  return (run.stderr || "").trim() || `Gesperrt vom Hook ${name}`;
 }
 
 // Liste der offenen Übergaben (leer: keine oder der Hook fehlt).

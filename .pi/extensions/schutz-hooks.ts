@@ -6,12 +6,17 @@
 // Kontext. Eigene Regeln stehen hier keine.
 //
 // Pi -> Claude Code:
+//   bash, powershell { command }            -> Bash { command }
+//   read { path }                           -> Read { file_path }
+//   grep { path, glob }                     -> Grep { path, glob }
 //   write { path, content }                 -> Write { file_path, content }
 //   edit  { path, edits: [{ oldText, newText }] } -> MultiEdit { file_path, edits: [{ old_string, new_string }] }
 //   Ältere Formen von edit (edits als JSON-Text, ein einzelnes Objekt, oldText und newText
 //   oben) werden wie bei Pi selbst in die Liste übernommen.
 //
 // Pi lädt die Datei nur, wenn Sie dem Ordner vertrauen (Frage beim Start oder /trust).
+// Grenzen: Befehle, Pfade und Muster über 32 KB sperrt sie ohne Prüfung. Endet der Hook nicht
+// (Zeitlimit 10 Sekunden) oder startet er nicht, sperrt sie ebenfalls.
 // Sie braucht keine Pakete, nur Node und bash. Unter Windows sucht sie Git Bash an den
 // üblichen Orten (Program Files, Benutzerordner, neben git) und nimmt nie das bash von
 // WSL. Fehlt bash oder der Hook, lässt sie alles durch und meldet das einmal auf stderr:
@@ -25,6 +30,8 @@ const HOOK = join(".claude", "hooks", "block-dangerous-commands.sh");
 const LOG_HOOK = join(".claude", "hooks", "protect-logs.sh");
 const HANDOFF_HOOK = join(".claude", "hooks", "list-recent-handoffs.sh");
 const BLOCKED_EXIT = 2;
+const MAX_BYTES = 32 * 1024;
+const TIMEOUT_MS = 10000;
 
 // Ordner, in denen bash.exe ein Starter für WSL ist (versteht keine Windows-Pfade).
 const WSL_DIRS = ["\\windows\\system32", "\\windows\\sysnative", "\\windows\\syswow64", "\\windowsapps"];
@@ -82,10 +89,16 @@ const TOOLS: Record<string, [string, string, string]> = {
   bash: ["Bash", "command", "command"],
   powershell: ["Bash", "command", "command"],
   read: ["Read", "path", "file_path"],
-  grep: ["Grep", "path", "path"],
 };
 
 export function claudePayload(toolName: string, input: Record<string, unknown>): string | undefined {
+  if (toolName === "grep") {
+    // Pfad und Dateimuster (glob) prüft der Hook beide, etwa glob ".env*".
+    const toolInput: Record<string, string> = {};
+    if (input && typeof input.path === "string") toolInput.path = input.path;
+    if (input && typeof input.glob === "string") toolInput.glob = input.glob;
+    return Object.keys(toolInput).length ? JSON.stringify({ tool_name: "Grep", tool_input: toolInput }) : undefined;
+  }
   const tool = TOOLS[toolName];
   const value = tool && input ? input[tool[1]] : undefined;
   if (typeof value !== "string") return undefined;
@@ -141,17 +154,27 @@ export function check(cwd: string, toolName: string, input: Record<string, unkno
   const call = hookCall(toolName, input, cwd);
   const root = call ? findRoot(cwd) : undefined;
   if (!call || !root) return undefined;
+  const name = call.hook.split(/[\\/]/).pop();
+  // Sehr lange Befehle bremsen die Prüfung in bash; nach dem Zeitlimit wäre sonst alles offen.
+  if (call.hook === HOOK && Buffer.byteLength(call.payload, "utf8") > MAX_BYTES) {
+    return `Gesperrt von der Erweiterung schutz-hooks: Der Aufruf ist größer als 32 KB und wird nicht geprüft. Teil den Befehl auf oder leg lange Inhalte in eine Datei.`;
+  }
   const bash = (deps.bash ?? resolveBash)();
   if (!bash) return undefined;
   const run = (deps.spawn ?? spawnSync)(bash, [hookPath(root, call.hook)], {
     input: call.payload,
     encoding: "utf8",
-    timeout: 10000,
+    timeout: TIMEOUT_MS,
     // HOOK_AUSGABE=json aus der Shell ließe den Hook mit 0 enden: Pi braucht den Exitcode.
     env: { ...process.env, CLAUDE_PROJECT_DIR: root, HOOK_AUSGABE: "" },
   });
+  // Kein Exitcode (Zeitlimit, Signal) oder Startfehler: Der Hook hat nicht geprüft, also sperren.
+  if (run.error || run.status === null) {
+    const why = run.error ? run.error.message : `Signal ${run.signal ?? "unbekannt"}`;
+    return `Gesperrt von der Erweiterung schutz-hooks: Der Hook ${name} lief nicht zu Ende (${why}), deshalb ist der Aufruf gesperrt.`;
+  }
   if (run.status !== BLOCKED_EXIT) return undefined;
-  return (run.stderr || "").trim() || `Gesperrt vom Hook ${call.hook.split(/[\\/]/).pop()}`;
+  return (run.stderr || "").trim() || `Gesperrt vom Hook ${name}`;
 }
 
 // Liste der offenen Übergaben (leer: keine oder der Hook fehlt).

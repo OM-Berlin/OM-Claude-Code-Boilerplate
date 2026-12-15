@@ -15,7 +15,8 @@
 #             und om-core@om-skills), deklariert in .claude/settings.json.
 #   agenten : Codex, Antigravity, Pi und OpenCode lesen alle den gemeinsamen Ort ~/.agents/skills/.
 #             Dort liegt genau eine Kopie je Skill, installiert über die skills-CLI
-#             (npx skills@latest add ... -g), Update mit npx skills@latest update -g.
+#             (npx skills@<SKILLS_CLI_VERSION> add ... -g), Update mit npx skills@... update -g.
+#             Die skills-CLI selbst ist auf eine Version gepinnt (SKILLS_CLI unten); die Skills sind es nicht.
 #             Ohne Pin: Ein Pin steht als ref in ~/.agents/.skill-lock.json, und update lässt
 #             gepinnte Skills dann für immer stehen (belegt 15.12.2026). Der Pin MATT_PIN gilt nur
 #             für das Claude-Plugin.
@@ -57,10 +58,12 @@
 #   Soll ab. .claude/settings.json wird nie angefasst (--scope local schreibt nach
 #   .claude/settings.local.json). Bekannte, aber abweichende Marketplaces fasst install nicht an.
 # CLI-Fakten Agenten (am 15.12.2026 belegt: skills 1.11.0, codex-CLI 0.177.4, agy 1.5.31):
-# - npx skills@latest add <owner/repo> -g -a codex -a pi -y --skill a --skill b kopiert die genannten
+# - npx skills@<version> add <owner/repo> -g -a codex -a pi -y --skill a --skill b kopiert die genannten
 #   Skills nach ~/.agents/skills/ und trägt commit in ~/.agents/.skill-lock.json ein. --skill geht
 #   mehrfach. "<owner/repo>#<ref>" würde pinnen (ref im Lock); ein späteres add ohne #ref löst den Pin.
-# - npx skills@latest update -g -y --source mattpocock/skills prüft nur Skills dieser Quelle.
+# - npx skills@<version> update -g -y --source mattpocock/skills prüft nur Skills dieser Quelle.
+# Skill-Namen (aus Matts plugin.json, dem Stempel und der Lock-Datei) müssen zu ^[a-z0-9][a-z0-9-]*$
+# passen; sonst bricht das Skript mit Fehler ab und gibt den Namen nicht aus.
 # - OM-Berlin/OM-Skill-Library: die om-core-Skills liegen unter ops/<name>/SKILL.md; die skills-CLI
 #   findet sie über den Namen (braucht Lesezugriff auf das private Repo).
 # - codex plugin list --json: Objekt mit installed (Liste), pluginId "<plugin>@<marketplace>";
@@ -70,6 +73,8 @@
 # Tests: bash .claude/hooks/tests/test-om-skills.sh
 # bash 3.2 kompatibel (macOS).
 set -uo pipefail
+# Kein Globbing: Listen wie $MATT_SOLL werden an Leerzeichen geteilt, nie zu Dateinamen erweitert.
+set -f
 
 HERE="${BASH_SOURCE[0]%/*}"
 [ "$HERE" = "${BASH_SOURCE[0]}" ] && HERE="."
@@ -80,6 +85,9 @@ MATT_NAME="mattpocock"; MATT_REPO="mattpocock/skills"; MATT_PIN="4ae2317ddb22b04
 OM_NAME="om-skills";    OM_REPO="OM-Berlin/OM-Skill-Library"
 OM_URL="https://github.com/OM-Berlin/OM-Skill-Library.git"
 KOPIEN="session-handoff reflect"
+# Version der skills-CLI (npm-Paket skills), gepinnt am 15.12.2026 nach "npm view skills version".
+# Anheben: neue Version prüfen, hier eintragen, Tests anpassen (test-om-skills.sh, SKILLS_CLI).
+SKILLS_CLI="skills@1.11.0"
 
 # Soll-Liste Matt: die "skills" aus .claude-plugin/plugin.json von mattpocock/skills, Stand
 # mattpocock-skills 1.3.2 (Commit MATT_PIN). Nur Rückfall: update holt die aktuelle plugin.json und
@@ -102,6 +110,8 @@ OM_CORE_SKILLS="session-handoff reflect om-okf os-audit om-judge om-grill fable-
 AGENTS_DIR="${OM_AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"
 AGENTS_BASIS="${AGENTS_DIR%/*}"
 STEMPEL="$AGENTS_BASIS/.om-skills-update.json"   # Ergebnis und Zeitpunkt des letzten update
+SPERRE="$AGENTS_BASIS/.om-skills-update.lock"     # Ordner: nur ein update zugleich (mkdir ist atomar)
+SPERRE_MINUTEN=30                                 # ältere Sperre gilt als verwaist
 LOCK="$AGENTS_BASIS/.skill-lock.json"             # Buchführung der skills-CLI
 PLUGIN_URL="https://raw.githubusercontent.com/mattpocock/skills/main/.claude-plugin/plugin.json"
 VERALTET_TAGE=14
@@ -136,158 +146,14 @@ esac
 . "$REPO_ROOT/.claude/hooks/find-python.sh"
 find_python || { echo "Python 3 fehlt, Prüfung nicht möglich"; exit 1; }
 
-PYSRC=""
-read -r -d '' PYSRC <<'PY'
-import json, os, subprocess, sys
-mode = sys.argv[1]
-
-def laden():
-    try:
-        return json.load(sys.stdin)
-    except Exception:
-        sys.exit(3)
-
-def norm(quelle):
-    q = quelle or ""
-    for p in ("https://github.com/", "http://github.com/", "git@github.com:", "ssh://git@github.com/"):
-        if q.startswith(p):
-            q = q[len(p):]
-    return q[:-4] if q.endswith(".git") else q
-
-if mode == "plugin-claude":
-    d = laden()
-    if not isinstance(d, list):
-        sys.exit(3)
-    for e in d:
-        if not (isinstance(e, dict) and e.get("id") == sys.argv[2] and e.get("enabled") is True):
-            continue
-        # scope project/local zählt nur für dieses Projekt (realpath-Vergleich), user immer.
-        if e.get("scope") in ("project", "local"):
-            pp = e.get("projectPath")
-            if not (isinstance(pp, str) and pp and os.path.realpath(pp) == os.path.realpath(sys.argv[3])):
-                continue
-        sys.exit(0)
-    sys.exit(1)
-elif mode == "mkt-claude":
-    d = laden()
-    if not isinstance(d, list):
-        sys.exit(3)
-    for e in d:
-        if isinstance(e, dict) and e.get("name") == sys.argv[2]:
-            ist = e.get("repo") or e.get("url") or e.get("path") or e.get("source") or ""
-            print("bekannt\t%s\t%s" % (norm(ist), e.get("ref") or ""))
-            sys.exit(0)
-    print("unbekannt")
-elif mode == "doppelt-codex":
-    # Codex-Plugins, die dieselben Skills noch einmal liefern: gibt die gesuchten pluginIds aus,
-    # die installiert sind (aktiv oder nicht; auch ein deaktiviertes kommt per Klick zurück).
-    d = laden()
-    items = d.get("installed") if isinstance(d, dict) else None
-    if not isinstance(items, list):
-        sys.exit(3)
-    gesucht = sys.argv[2:]
-    for e in items:
-        if isinstance(e, dict) and e.get("pluginId") in gesucht and e.get("installed"):
-            print(e["pluginId"])
-elif mode == "doppelt-agy":
-    # agy plugin list --json: Liste von Objekten mit name (Doku plugins.md, Stand 15.12.2026).
-    d = laden()
-    if not isinstance(d, list):
-        sys.exit(3)
-    gesucht = sys.argv[2:]
-    for e in d:
-        if isinstance(e, dict) and e.get("name") in gesucht:
-            print(e["name"])
-elif mode == "plugin-skills":
-    # Matts plugin.json: "skills" ist eine Liste von Pfaden wie ./skills/engineering/tdd.
-    d = laden()
-    items = d.get("skills") if isinstance(d, dict) else None
-    if not isinstance(items, list):
-        sys.exit(3)
-    namen = [os.path.basename(str(p).rstrip("/")) for p in items if isinstance(p, str) and p.strip()]
-    if not namen:
-        sys.exit(3)
-    print("\n".join(namen))
-elif mode == "lock-matt":
-    # ~/.agents/.skill-lock.json: je Skill source, ref (nur wenn gepinnt). Ausgabe: name<TAB>ref
-    try:
-        with open(sys.argv[2], encoding="utf-8") as f:
-            skills = json.load(f).get("skills") or {}
-    except Exception:
-        sys.exit(0)
-    for name, e in sorted(skills.items()):
-        if isinstance(e, dict) and str(e.get("source") or "").lower() == "mattpocock/skills":
-            print("%s\t%s" % (name, e.get("ref") or ""))
-elif mode == "stempel-lesen":
-    # Ausgabe Zeile 1: Tage seit dem letzten erfolgreichen update (oder "nie"), danach die
-    # gemerkte Matt-Liste, ein Name je Zeile.
-    import datetime
-    try:
-        with open(sys.argv[2], encoding="utf-8") as f:
-            d = json.load(f)
-    except Exception:
-        d = {}
-    erfolg = d.get("letzterErfolg") if isinstance(d, dict) else None
-    try:
-        utc = datetime.timezone.utc
-        t = datetime.datetime.strptime(erfolg, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=utc)
-        print(max(0, (datetime.datetime.now(utc) - t).days))
-    except Exception:
-        print("nie")
-    liste = d.get("mattSkills") if isinstance(d, dict) else None
-    if isinstance(liste, list):
-        for n in liste:
-            if isinstance(n, str) and n:
-                print(n)
-elif mode == "stempel-schreiben":
-    # argv: datei ergebnis meldung neu entfallen liste (Listen mit Leerzeichen getrennt; liste leer =
-    # alte Liste behalten). letzterErfolg bleibt bei einem Fehler stehen.
-    import datetime
-    pfad, ergebnis, meldung, neu, entfallen, liste = sys.argv[2:8]
-    try:
-        with open(pfad, encoding="utf-8") as f:
-            alt = json.load(f)
-        if not isinstance(alt, dict):
-            alt = {}
-    except Exception:
-        alt = {}
-    jetzt = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    d = {
-        "letzterVersuch": jetzt,
-        "letzterErfolg": jetzt if ergebnis == "ok" else alt.get("letzterErfolg"),
-        "ergebnis": ergebnis,
-        "meldung": meldung,
-        "neu": neu.split(),
-        "entfallen": entfallen.split(),
-        "mattSkills": liste.split() if liste.strip() else alt.get("mattSkills"),
-    }
-    os.makedirs(os.path.dirname(pfad) or ".", exist_ok=True)
-    tmp = pfad + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(d, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    os.replace(tmp, pfad)
-elif mode == "cfg-profil":
-    try:
-        with open(sys.argv[2], encoding="utf-8") as f:
-            wert = json.load(f).get("skillProfil")
-    except Exception:
-        wert = None
-    print(wert if isinstance(wert, str) else "")
-elif mode == "lsremote":
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    try:
-        r = subprocess.run(["git", "ls-remote", sys.argv[2], "HEAD"], env=env, timeout=15,
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        sys.exit(0 if r.returncode == 0 else 1)
-    except Exception:
-        sys.exit(1)
-sys.exit(0)
-PY
+# Python-Teil: .claude/scripts/om-skills.py (JSON lesen und schreiben, Namen prüfen).
+PYFILE="$REPO_ROOT/.claude/scripts/om-skills.py"
+[ -f "$PYFILE" ] || { echo "om-skills.py fehlt neben om-skills.sh, Prüfung nicht möglich"; exit 1; }
 
 # Python unter nativem Windows schreibt CRLF; das \r fällt hier an der Grenze weg (pipefail
 # reicht den Exitcode von Python durch).
-pyq() { $PY_CMD -c "$PYSRC" "$@" | tr -d '\r'; }
+# -I: nur die Standardbibliothek, nichts aus dem Arbeitsordner oder PYTHON*-Variablen.
+pyq() { $PY_CMD -I "$PYFILE" "$@" | tr -d '\r'; }
 # Projektbezogene CLI-Aufrufe laufen im Projektordner, auch wenn das Skript von woanders
 # gestartet wird (install.sh --project B aus Projekt A): --scope local und projectPath
 # beziehen sich auf den Arbeitsordner.
@@ -308,6 +174,14 @@ EOF
 }
 
 zeile() { printf '%s  %s  %s\n' "$1" "$2" "$3"; }
+# name_ok <name>: 0, wenn der Name zu ^[a-z0-9][a-z0-9-]*$ passt (Zeichen ausgeschrieben, damit
+# die Sprache des Systems die Bereiche nicht verschiebt).
+name_ok() {
+  case "$1" in
+    "" | -* | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) return 1 ;;
+  esac
+  return 0
+}
 # Pfad unter dem Home mit ~ anzeigen (kürzer, und gleich für jeden Nutzer).
 kurz() { case "$1" in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
 
@@ -485,7 +359,7 @@ skill_ort() {
 npx_befehl() {
   local q="$1" s txt
   shift
-  txt="npx --yes skills@latest add $q -g -a codex -a pi -y"
+  txt="npx --yes $SKILLS_CLI add $q -g -a codex -a pi -y"
   for s in "$@"; do txt="$txt --skill $s"; done
   printf '%s' "$txt"
 }
@@ -493,11 +367,16 @@ npx_befehl() {
 # npx_install <quelle> <skills...>: ruft die skills-CLI. Setzt FEHLER (leer bei Erfolg).
 npx_install() {
   local q="$1" s out rc
+  local -a befehl
   shift
-  set -- npx --yes skills@latest add "$q" -g -a codex -a pi -y $(for s in "$@"; do printf -- '--skill %s ' "$s"; done)
   FEHLER=""
+  befehl=(npx --yes "$SKILLS_CLI" add "$q" -g -a codex -a pi -y)
+  for s in "$@"; do
+    name_ok "$s" || { FEHLER="unzulässiger Skill-Name, nichts installiert"; return; }
+    befehl+=(--skill "$s")
+  done
   if ! command -v npx >/dev/null 2>&1; then FEHLER="npx fehlt (Node.js installieren)"; return; fi
-  out="$(im_repo "$@" </dev/null 2>&1)"; rc=$?
+  out="$(im_repo "${befehl[@]}" </dev/null 2>&1)"; rc=$?
   [ "$rc" -eq 0 ] || FEHLER="skills-CLI scheiterte (Exit $rc)"
 }
 
@@ -532,20 +411,26 @@ doppelt_pruefen() {
   local p id ort n out
   if command -v codex >/dev/null 2>&1; then
     if out="$(codex plugin list --json 2>/dev/null)" && out="$(printf '%s' "$out" | pyq doppelt-codex mattpocock-skills@mattpocock om-core@om-skills)"; then
-      for id in $out; do
+      while IFS= read -r id; do
+        [ -n "$id" ] || continue
         zeile "Agenten" "$id (Codex-Plugin)" "doppelt (zusätzlich zu $(kurz "$AGENTS_DIR"), entfernen: codex plugin remove $id)"
         FEHLT=$((FEHLT + 1))
-      done
+      done <<EOF
+$out
+EOF
     else
       echo "Hinweis: codex plugin list --json nicht lesbar, Codex-Plugins nicht auf Doppelungen geprüft"
     fi
   fi
   if command -v agy >/dev/null 2>&1; then
     if out="$(agy plugin list --json 2>/dev/null)" && out="$(printf '%s' "$out" | pyq doppelt-agy mattpocock-skills om-core)"; then
-      for id in $out; do
+      while IFS= read -r id; do
+        [ -n "$id" ] || continue
         zeile "Agenten" "$id (Antigravity-Plugin)" "doppelt (zusätzlich zu $(kurz "$AGENTS_DIR"), entfernen: agy plugin uninstall $id)"
         FEHLT=$((FEHLT + 1))
-      done
+      done <<EOF
+$out
+EOF
     else
       echo "Hinweis: agy plugin list --json nicht lesbar, Antigravity-Plugins nicht auf Doppelungen geprüft"
     fi
@@ -563,11 +448,18 @@ doppelt_pruefen() {
 
 # Stempel einmal lesen: STEMPEL_ALTER (Tage seit dem letzten erfolgreichen update oder "nie") und
 # MATT_SOLL (die Liste aus Matts plugin.json, die das letzte update gemerkt hat; sonst die Konstante).
+# Ein unzulässiger Name im Stempel bricht ab (Exit 1), ohne ihn auszugeben.
 stempel_lesen() {
-  local out
-  out="$(pyq stempel-lesen "$STEMPEL")"
+  local out n
+  if ! out="$(pyq stempel-lesen "$STEMPEL" 2>/dev/null)"; then
+    echo "Fehler: $(kurz "$STEMPEL") enthält einen unzulässigen Skill-Namen (erlaubt: a-z, 0-9, Bindestrich). Datei löschen und neu auffrischen: bash .claude/scripts/om-skills.sh update"
+    exit 1
+  fi
   STEMPEL_ALTER="$(printf '%s\n' "$out" | sed -n 1p)"
   MATT_SOLL="$(printf '%s\n' "$out" | sed 1d | tr '\n' ' ')"
+  for n in $MATT_SOLL; do
+    name_ok "$n" || { echo "Fehler: $(kurz "$STEMPEL") enthält einen unzulässigen Skill-Namen."; exit 1; }
+  done
   [ -n "${MATT_SOLL// /}" ] || MATT_SOLL="$MATT_SKILLS"
 }
 
@@ -627,12 +519,32 @@ bearbeite_agenten() {
 # update: Matt-Skills in ~/.agents/skills auffrischen (von Hand oder per Hook skills-auffrischen.sh)
 # =========================================================================================
 # 1. Gepinnte Matt-Einträge (ref in der Lock-Datei) ohne Pin neu holen, sonst bleibt update wirkungslos.
-# 2. npx skills@latest update -g --source mattpocock/skills (nur Matts Skills).
-# 3. Matts aktuelle plugin.json holen: neue Namen nachinstallieren, entfallene nur melden.
+# 2. npx skills@<version> update -g --source mattpocock/skills (nur Matts Skills).
+# 3. Matts aktuelle plugin.json holen: neue Namen nachinstallieren, entfallene nur melden. Passt ein
+#    Name nicht zu ^[a-z0-9][a-z0-9-]*$, wird nichts nachinstalliert, und das update zählt als Fehler.
+# Sperre: Ordner ~/.agents/.om-skills-update.lock (mkdir ist atomar). Läuft schon ein update, endet
+# dieses mit Exit 0 ohne Wirkung. Eine Sperre älter als 30 Minuten gilt als verwaist und wird ersetzt.
 #    Ohne Netz gilt die Konstante MATT_SKILLS als Rückfall, das update zählt dann als Fehler.
 # 4. Ergebnis und Zeitpunkt in den Stempel schreiben. Exit 0 Erfolg, 1 Fehler.
+# sperre_holen: 0, wenn dieser Prozess die Sperre hat; räumt eine verwaiste Sperre vorher weg.
+sperre_holen() {
+  mkdir -p "$AGENTS_BASIS" 2>/dev/null
+  mkdir "$SPERRE" 2>/dev/null && return 0
+  if [ -d "$SPERRE" ] && [ -n "$(find "$SPERRE" -maxdepth 0 -mmin +"$SPERRE_MINUTEN" 2>/dev/null)" ]; then
+    echo "Hinweis: verwaiste Sperre (älter als $SPERRE_MINUTEN Minuten) entfernt"
+    rmdir "$SPERRE" 2>/dev/null && mkdir "$SPERRE" 2>/dev/null && return 0
+  fi
+  return 1
+}
+
 cmd_update() {
-  local fehler="" n name ref gepinnt="" liste="" neu="" entfallen="" merke="" out rc json
+  local fehler="" n name ref gepinnt="" liste="" neu="" entfallen="" merke="" out rc json prc
+  if ! sperre_holen; then
+    echo "update läuft schon (Sperre $(kurz "$SPERRE")), nichts zu tun"
+    return 0
+  fi
+  trap 'rmdir "$SPERRE" 2>/dev/null' EXIT
+  trap 'exit 1' HUP INT TERM
   echo "update der Matt-Skills in $(kurz "$AGENTS_DIR"), $(date '+%Y-%m-%d %H:%M')"
   if ! command -v npx >/dev/null 2>&1; then
     pyq stempel-schreiben "$STEMPEL" fehler "npx fehlt" "" "" ""
@@ -649,17 +561,28 @@ EOF
     npx_install "$MATT_REPO" $gepinnt
     [ -z "$FEHLER" ] || fehler="Pin lösen: $FEHLER"
   fi
-  out="$(im_repo npx --yes skills@latest update -g -y --source "$MATT_REPO" </dev/null 2>&1)"; rc=$?
+  out="$(im_repo npx --yes "$SKILLS_CLI" update -g -y --source "$MATT_REPO" </dev/null 2>&1)"; rc=$?
   printf '%s\n' "$out"
   [ "$rc" -eq 0 ] || fehler="${fehler:+$fehler; }skills update scheiterte (Exit $rc)"
-  if command -v curl >/dev/null 2>&1 && json="$(curl -fsSL --max-time 20 "$PLUGIN_URL" 2>/dev/null)" \
-     && liste="$(printf '%s' "$json" | pyq plugin-skills | tr '\n' ' ')" && [ -n "${liste// /}" ]; then
+  prc=1
+  if command -v curl >/dev/null 2>&1 && json="$(curl -fsSL --max-time 20 "$PLUGIN_URL" 2>/dev/null)"; then
+    liste="$(printf '%s' "$json" | pyq plugin-skills 2>/dev/null | tr '\n' ' ')"; prc=$?
+  fi
+  if [ "$prc" -eq 0 ] && [ -n "${liste// /}" ]; then
     merke="$liste"
+  elif [ "$prc" -eq 4 ]; then
+    liste="$MATT_SKILLS"
+    fehler="${fehler:+$fehler; }plugin.json enthält einen unzulässigen Skill-Namen, nichts nachinstalliert"
   else
     liste="$MATT_SKILLS"
     fehler="${fehler:+$fehler; }plugin.json nicht erreichbar, Rückfall auf die feste Liste"
   fi
-  for n in $liste; do [ -f "$AGENTS_DIR/$n/SKILL.md" ] || neu="$neu $n"; done
+  if [ "$prc" -ne 4 ]; then
+    for n in $liste; do
+      name_ok "$n" || continue
+      [ -f "$AGENTS_DIR/$n/SKILL.md" ] || neu="$neu $n"
+    done
+  fi
   if [ -n "$neu" ]; then
     echo "neu in Matts plugin.json:$neu"
     # shellcheck disable=SC2086
@@ -673,7 +596,7 @@ EOF
 $(pyq lock-matt "$LOCK")
 EOF
   for n in $entfallen; do
-    echo "Hinweis: $n steht nicht mehr in Matts plugin.json; nicht gelöscht (entfernen: npx skills@latest remove -g $n)"
+    echo "Hinweis: $n steht nicht mehr in Matts plugin.json; nicht gelöscht (entfernen: npx $SKILLS_CLI remove -g $n)"
   done
   if [ -z "$fehler" ]; then
     pyq stempel-schreiben "$STEMPEL" ok "" "$neu" "$entfallen" "$merke"

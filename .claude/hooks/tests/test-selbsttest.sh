@@ -99,7 +99,7 @@ skillkit() { # skillkit <name> <fertig|leer>: Kit mit Prüfskript, Skill-Kopien 
   local d="$WORK/$1"
   kit "$d"
   mkdir -p "$d/.claude/scripts" "$d/.agents"
-  cp "$ROOT/.claude/scripts/om-skills.sh" "$d/.claude/scripts/"
+  cp "$ROOT/.claude/scripts/om-skills.sh" "$ROOT/.claude/scripts/om-skills.py" "$d/.claude/scripts/"
   cp -R "$ROOT/.claude/skills" "$d/.claude/skills"; cp -R "$ROOT/.agents/skills" "$d/.agents/skills"
   mkdir -p "$WORK/$1-state" "$WORK/$1-home/.codex"
   if [ "$2" = fertig ]; then

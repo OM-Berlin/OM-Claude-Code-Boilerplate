@@ -32,7 +32,7 @@ neu() {
   mkdir -p "$P/.claude/hooks" "$P/.claude/scripts" "$P/.om" "$H/.agents/skills/tdd"
   echo x > "$H/.agents/skills/tdd/SKILL.md"
   cp "$ROOT/.claude/hooks/skills-auffrischen.sh" "$ROOT/.claude/hooks/find-python.sh" "$P/.claude/hooks/"
-  cp "$ROOT/.claude/scripts/om-skills.sh" "$P/.claude/scripts/"
+  cp "$ROOT/.claude/scripts/om-skills.sh" "$ROOT/.claude/scripts/om-skills.py" "$P/.claude/scripts/"
   : > "$C/log"; PFAD="$BIN:/usr/bin:/bin"
 }
 hook() { # $@ an den Hook; setzt OUT, RC, DAUER (Sekunden)

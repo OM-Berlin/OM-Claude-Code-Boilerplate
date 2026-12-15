@@ -146,7 +146,7 @@ neu() { # Frisches Projekt mit Skript, find-python und settings.json; Zustandsda
   n=$((n + 1)); C="$WORK/fall$n"; P="$C/projekt"; S="$C/state"; H="$C/home"
   mkdir -p "$P/.claude/scripts" "$P/.claude/hooks" "$P/.claude/skills" "$P/.agents/skills" "$P/.om" "$H/.agents/skills" "$S"
   cp "$ROOT/.claude/hooks/find-python.sh" "$P/.claude/hooks/"
-  [ -f "$ROOT/.claude/scripts/om-skills.sh" ] && cp "$ROOT/.claude/scripts/om-skills.sh" "$P/.claude/scripts/"
+  [ -f "$ROOT/.claude/scripts/om-skills.sh" ] && cp "$ROOT/.claude/scripts/om-skills.sh" "$ROOT/.claude/scripts/om-skills.py" "$P/.claude/scripts/"
   cp "$ROOT/.claude/settings.json" "$P/.claude/settings.json"
   : > "$S/claude-plugins.txt"; : > "$S/claude-mkt.txt"; : > "$S/codex-plugins.txt"; : > "$S/agy-plugins.txt"
   : > "$C/log"; : > "$C/log.cwd"; FAKE_ENV=""; AGDIR="$H/.agents/skills"
@@ -285,9 +285,9 @@ erwarte "5: Agenten Matt installiert" "Agenten  tdd  installiert"
 erwarte "5: Agenten om-core installiert" "Agenten  om-okf  installiert"
 erwarte "5: Claude installiert gemeldet" "Claude Code  mattpocock-skills@mattpocock  installiert"
 npxlog="$(grep '^npx ' "$C/log")"
-erw_matt="npx --yes skills@latest add mattpocock/skills -g -a codex -a pi -y"
+erw_matt="npx --yes skills@1.11.0 add mattpocock/skills -g -a codex -a pi -y"
 for s in $MATT; do erw_matt="$erw_matt --skill $s"; done
-erw_om="npx --yes skills@latest add OM-Berlin/OM-Skill-Library -g -a codex -a pi -y"
+erw_om="npx --yes skills@1.11.0 add OM-Berlin/OM-Skill-Library -g -a codex -a pi -y"
 for s in $OMCORE; do erw_om="$erw_om --skill $s"; done
 if [ "$npxlog" = "$erw_matt
 $erw_om" ]; then ok; else bad "5: genau zwei skills-Aufrufe (Matt ohne Pin, dann om-core)" "Ist:
@@ -310,8 +310,8 @@ neu; voll_claude; voll_agenten; rm -rf "$H/.agents/skills/tdd" "$H/.agents/skill
 laufen install --profil team --programm agenten
 rc_ist "5b: Exit 0" 0
 npxlog="$(grep '^npx ' "$C/log")"
-if [ "$npxlog" = "npx --yes skills@latest add mattpocock/skills -g -a codex -a pi -y --skill tdd --skill grilling
-npx --yes skills@latest add OM-Berlin/OM-Skill-Library -g -a codex -a pi -y --skill os-audit" ]; then ok
+if [ "$npxlog" = "npx --yes skills@1.11.0 add mattpocock/skills -g -a codex -a pi -y --skill tdd --skill grilling
+npx --yes skills@1.11.0 add OM-Berlin/OM-Skill-Library -g -a codex -a pi -y --skill os-audit" ]; then ok
 else bad "5b: nur fehlende Skills" "Ist:
 $npxlog"; fi
 erwarte "5b: vorhandener Skill bleibt da" "Agenten  pr  da"
@@ -328,12 +328,12 @@ rc_ist "5c: Exit 1" 1
 neu; FAKE_ENV="FAKE_NPX_FAIL=alle"
 laufen install --profil team --programm agenten
 erwarte "5d: skills-CLI scheitert" "Agenten  tdd  fehlgeschlagen: skills-CLI scheiterte (Exit 1)"
-erwarte "5d: Befehl zum Nachmachen" "Hinweis: von Hand: npx --yes skills@latest add mattpocock/skills -g"
+erwarte "5d: Befehl zum Nachmachen" "Hinweis: von Hand: npx --yes skills@1.11.0 add mattpocock/skills -g"
 rc_ist "5d: Exit 1" 1
 neu; skill_an "$H/.agents/skills" $MATT; FAKE_ENV="FAKE_NPX_FAIL=om"
 laufen install --profil team --programm agenten
 erwarte "5e: om-core ohne Zugriff" "Agenten  reflect  fehlgeschlagen: skills-CLI scheiterte (Exit 1)"
-erwarte "5e: klare Meldung mit Befehl" "Hinweis: om-core braucht Lesezugriff auf OM-Berlin/OM-Skill-Library. Von Hand: npx --yes skills@latest add OM-Berlin/OM-Skill-Library -g -a codex -a pi -y --skill session-handoff"
+erwarte "5e: klare Meldung mit Befehl" "Hinweis: om-core braucht Lesezugriff auf OM-Berlin/OM-Skill-Library. Von Hand: npx --yes skills@1.11.0 add OM-Berlin/OM-Skill-Library -g -a codex -a pi -y --skill session-handoff"
 erwarte "5e: Matt bleibt da" "Agenten  tdd  da"
 rc_ist "5e: Exit 1" 1
 neu; nurbin ohnenpx codex claude git
@@ -582,7 +582,7 @@ stempel() { $PY_CMD -c 'import json,sys; d=json.load(open(sys.argv[1])); print(e
 neu; voll_agenten; plugin_json $MATT
 laufen update
 rc_ist "17a: update Exit 0" 0
-if [ "$(grep '^npx ' "$C/log")" = "npx --yes skills@latest update -g -y --source mattpocock/skills" ]; then ok
+if [ "$(grep '^npx ' "$C/log")" = "npx --yes skills@1.11.0 update -g -y --source mattpocock/skills" ]; then ok
 else bad "17a: genau ein update-Aufruf, nur Matts Quelle" "$(grep '^npx ' "$C/log")"; fi
 log_hat "17a: plugin.json von GitHub" "raw.githubusercontent.com/mattpocock/skills/main/.claude-plugin/plugin.json"
 log_nicht "17a: update fragt kein git (keine Profil-Automatik)" '^git '
@@ -594,7 +594,7 @@ neu; voll_agenten; plugin_json $MATT neuer-skill; printf 'retro mattpocock/skill
 sed -i.bak 's#"./skills/engineering/retro",##' "$S/plugin.json"
 laufen update
 rc_ist "17b: Exit 0" 0
-log_hat "17b: neuer Skill wird nachinstalliert, ohne Pin" "npx --yes skills@latest add mattpocock/skills -g -a codex -a pi -y --skill neuer-skill"
+log_hat "17b: neuer Skill wird nachinstalliert, ohne Pin" "npx --yes skills@1.11.0 add mattpocock/skills -g -a codex -a pi -y --skill neuer-skill"
 erwarte "17b: entfallener Skill nur gemeldet" "Hinweis: retro steht nicht mehr in Matts plugin.json; nicht gelöscht"
 nicht "17b: fremde Quelle nicht gemeldet" "caveman"
 if [ -f "$H/.agents/skills/retro/SKILL.md" ]; then ok; else bad "17b: retro bleibt liegen"; fi
@@ -614,8 +614,8 @@ erwarte "17d: Rückfall genannt" "plugin.json nicht erreichbar, Rückfall auf di
 neu; voll_agenten; plugin_json $MATT; printf 'tdd mattpocock/skills abc123\npr mattpocock/skills -\n' | lock
 laufen update
 npxlog="$(grep '^npx ' "$C/log")"
-if [ "$npxlog" = "npx --yes skills@latest add mattpocock/skills -g -a codex -a pi -y --skill tdd
-npx --yes skills@latest update -g -y --source mattpocock/skills" ]; then ok
+if [ "$npxlog" = "npx --yes skills@1.11.0 add mattpocock/skills -g -a codex -a pi -y --skill tdd
+npx --yes skills@1.11.0 update -g -y --source mattpocock/skills" ]; then ok
 else bad "17e: gepinnter Skill wird vor dem update ohne Pin neu geholt" "$npxlog"; fi
 # shellcheck disable=SC2086
 neu; voll_agenten; plugin_json $MATT; FAKE_ENV="FAKE_NPX_FAIL=update"
@@ -644,6 +644,67 @@ neu; voll_agenten
 laufen check --profil team --programm agenten
 erwarte "18c: ohne Stempel ein Hinweis" "Hinweis: Matt-Skills wurden hier noch nie mit om-skills.sh update aufgefrischt."
 rc_ist "18c: Exit 0" 0
+
+# ---- 19. Härtung: CLI-Pin, Skill-Namen, Sperre ------------------------------------------------
+# 19a: Die skills-CLI ist gepinnt (Version mit Datum), nirgends mehr @latest.
+grep -q '^SKILLS_CLI="skills@[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*"$' "$ROOT/.claude/scripts/om-skills.sh" && ok || bad "19a: SKILLS_CLI mit fester Version"
+grep -q 'gepinnt am [0-9][0-9]*\.[0-9][0-9]*\.20[0-9][0-9]' "$ROOT/.claude/scripts/om-skills.sh" && ok || bad "19a: Pin mit Datum"
+grep -q 'skills@latest' "$ROOT/.claude/scripts/om-skills.sh" && bad "19a: skills@latest im Skript" || ok
+# 19b: unzulässiger Name in Matts plugin.json: Abbruch, nichts nachinstalliert, Name nie in der Ausgabe.
+# shellcheck disable=SC2086
+neu; voll_agenten; plugin_json $MATT 'Evil$(touch-x)' neuer-skill
+laufen update
+rc_ist "19b: unzulässiger Name, Exit 1" 1
+erwarte "19b: Grund genannt" "plugin.json enthält einen unzulässigen Skill-Namen, nichts nachinstalliert"
+log_nicht "19b: kein add-Aufruf" '^npx .* add '
+nicht "19b: Name nicht in der Ausgabe" 'Evil'
+nicht "19b: auch der gültige neue Name wird nicht geholt" 'neuer-skill'
+[ "$(stempel "d['ergebnis'], d['mattSkills']")" = "('fehler', None)" ] && ok || bad "19b: Stempel fehler, keine Liste gemerkt" "$(stempel 'd')"
+for bos in '-tdd' 'Tdd' 'a b' 'ä' 'x.y' 'x_y' 'x;y'; do
+  neu; voll_agenten; plugin_json "$bos"
+  laufen update
+  hat "unzulässigen Skill-Namen" && ok || bad "19b: '$bos' wird abgelehnt" "$OUT"
+done
+# 19c: unzulässiger Name im Stempel: check bricht mit Fehler ab und gibt ihn nicht aus.
+neu; voll_agenten
+printf '{"letzterErfolg":"2026-01-01T00:00:00Z","mattSkills":["tdd","$(id)\u001b[31m"]}\n' > "$H/.agents/.om-skills-update.json"
+laufen check --profil team --programm agenten
+rc_ist "19c: Stempel mit unzulässigem Namen, Exit 1" 1
+erwarte "19c: Fehler genannt" "enthält einen unzulässigen Skill-Namen"
+nicht "19c: Name nicht in der Ausgabe" '$(id)'
+nicht "19c: keine Skill-Zeilen" "Agenten  tdd  "
+# 19d: unzulässiger Name in der Lock-Datei wird nicht an die skills-CLI gegeben.
+# shellcheck disable=SC2086
+neu; voll_agenten; plugin_json $MATT; printf 'Bad;Name mattpocock/skills abc\ntdd mattpocock/skills abc\n' | lock
+laufen update
+log_nicht "19d: Name aus der Lock-Datei nicht im Aufruf" 'Bad;Name'
+log_hat "19d: gültiger gepinnter Skill wird geholt" "add mattpocock/skills -g -a codex -a pi -y --skill tdd"
+# 19e: Sperre: läuft schon ein update, tut ein zweites nichts.
+# shellcheck disable=SC2086
+neu; voll_agenten; plugin_json $MATT; mkdir "$H/.agents/.om-skills-update.lock"
+laufen update
+rc_ist "19e: Sperre aktiv, Exit 0" 0
+erwarte "19e: Meldung" "update läuft schon"
+log_nicht "19e: kein npx" '^npx '
+[ -d "$H/.agents/.om-skills-update.lock" ] && ok || bad "19e: fremde Sperre bleibt liegen"
+[ -f "$H/.agents/.om-skills-update.json" ] && bad "19e: kein Stempel" || ok
+# 19f: verwaiste Sperre (älter als 30 Minuten) wird ersetzt; nach dem Lauf ist sie weg.
+touch -t "$(date -v-2H +%Y%m%d%H%M 2>/dev/null || date -d '2 hours ago' +%Y%m%d%H%M)" "$H/.agents/.om-skills-update.lock"
+laufen update
+rc_ist "19f: verwaiste Sperre, Exit 0" 0
+erwarte "19f: Hinweis" "verwaiste Sperre"
+log_hat "19f: update lief" "update -g -y --source mattpocock/skills"
+[ -d "$H/.agents/.om-skills-update.lock" ] && bad "19f: Sperre nach dem Lauf entfernt" || ok
+# 19g: Stempel über eigene Temp-Datei: keine Reste, auch bei zwei Läufen gleichzeitig.
+# shellcheck disable=SC2086
+neu; voll_agenten; plugin_json $MATT
+laufen update
+reste="$(find "$H/.agents" -maxdepth 1 -name '*.tmp')"
+[ -z "$reste" ] && ok || bad "19g: keine Temp-Reste" "$reste"
+grep -q 'mkstemp' "$ROOT/.claude/scripts/om-skills.py" && ok || bad "19g: Stempel über mkstemp"
+( cd "$P" && for i in 1 2 3 4; do env HOME="$H" $PY_CMD .claude/scripts/om-skills.py stempel-schreiben "$H/.agents/.om-skills-update.json" ok "" "" "" "tdd" & done; wait )
+[ "$(stempel "d['mattSkills']")" = "['tdd']" ] && ok || bad "19g: gleichzeitige Schreiber hinterlassen gültiges JSON" "$(stempel 'd')"
+[ -z "$(find "$H/.agents" -maxdepth 1 -name '*.tmp')" ] && ok || bad "19g: keine Temp-Reste nach gleichzeitigen Schreibern"
 
 # ---- Abschluss ----------------------------------------------------------------------------
 echo
