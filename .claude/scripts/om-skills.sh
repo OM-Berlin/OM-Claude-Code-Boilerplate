@@ -3,10 +3,8 @@
 #
 #   om-skills.sh <check|install|update> [--profil team|kunde] [--programm claude|agenten|alle]
 #
-# update frischt die Matt-Skills in ~/.agents/skills auf (Abschnitt cmd_update unten); der Hook
-# .claude/hooks/skills-auffrischen.sh startet es beim Sitzungsstart höchstens alle 7 Tage.
-# check warnt mit "veraltet", wenn das letzte erfolgreiche update älter als 14 Tage ist
-# (Stempel ~/.agents/.om-skills-update.json); das ist kein Fehler.
+# update frischt die Matt-Skills in ~/.agents/skills auf (cmd_update unten, Hook skills-auffrischen.sh);
+# check warnt mit "veraltet" nach 14 Tagen ohne erfolgreiches update (kein Fehler).
 #
 # WHY: Die Vorlage verspricht Basis-Skills in jedem Programm, prüfte aber nie, ob sie
 # ankommen. Dieses Skript meldet je Programm und Skill "da" oder "fehlt" und installiert
@@ -16,10 +14,8 @@
 #   agenten : Codex, Antigravity, Pi und OpenCode lesen alle den gemeinsamen Ort ~/.agents/skills/.
 #             Dort liegt genau eine Kopie je Skill, installiert über die skills-CLI
 #             (npx skills@<SKILLS_CLI_VERSION> add ... -g), Update mit npx skills@... update -g.
-#             Die skills-CLI selbst ist auf eine Version gepinnt (SKILLS_CLI unten); die Skills sind es nicht.
-#             Ohne Pin: Ein Pin steht als ref in ~/.agents/.skill-lock.json, und update lässt
-#             gepinnte Skills dann für immer stehen (belegt 15.12.2026). Der Pin MATT_PIN gilt nur
-#             für das Claude-Plugin.
+#             Die CLI ist gepinnt (SKILLS_CLI), die Skills nicht: Ein Pin (ref in der Lock-Datei)
+#             ließe update gepinnte Skills für immer stehen. MATT_PIN gilt nur für das Claude-Plugin.
 #             Der alte Wert "codex" ist ein Alias für agenten.
 #
 # Profil (die erste Ausgabezeile nennt es und die Quelle):
@@ -28,35 +24,48 @@
 #      klappt, sonst kunde.
 #   team : claude: Plugins mattpocock-skills und om-core. agenten: die 27 Matt-Skills und die
 #          om-core-Skills aus OM_CORE_SKILLS in ~/.agents/skills/ (ein om-core-Skill gilt auch als
-#          da, wenn das Projekt ihn unter .agents/skills/ mitbringt; das lesen alle vier Programme).
+#          da, wenn das Projekt ihn unter .agents/skills/ mitbringt; das lesen alle vier Programme),
+#          dazu die Projektkopien session-handoff und reflect unter .agents/skills/.
 #   kunde: claude: Plugin mattpocock-skills und die Projektkopien session-handoff und reflect unter
 #          .claude/skills/. agenten: die 27 Matt-Skills und dieselben Kopien unter .agents/skills/.
 #          Fehlt eine Kopie, meldet check "fehlt"; install legt sie nicht an, sie gehört ins Repo.
+#   Regel für session-handoff und reflect (beide Profile): Für Codex, Antigravity, Pi und OpenCode
+#          zählt die Projektkopie unter .agents/skills/. Eine gleichnamige zweite echte Kopie (etwa
+#          in ~/.agents/skills) meldet check als "doppelt", weil Pi und Codex dann zwei Skills mit
+#          demselben Namen sehen; install legt die beiden nie global an.
 #
 # Ausgabe je Zeile: "<Programm>  <Skill>  <Zustand>" (zwei Leerzeichen). Zustand: da,
 # da (Projektkopie), fehlt, fehlt (Quelle weicht ab: ...), fehlt (Quelle unbekannt: Plugin aktiv,
 # Marketplace fehlt), fehlt (Pin nicht prüfbar), übersprungen (Programm fehlt), doppelt (...);
 # bei install zusätzlich installiert oder fehlgeschlagen: <Grund>.
 # "doppelt" heißt: dieselben Skills kommen für die Agenten noch über einen zweiten Weg
-# (Codex-Plugin, Antigravity-Plugin, Kopie in ~/.gemini/config/skills, ~/.pi/agent/skills oder
-# ~/.config/opencode/skills). Die Zeile nennt den Befehl zum Entfernen; das Skript löscht nie etwas.
-# Exit: 0 nichts fehlt, nichts doppelt; 1 etwas fehlt, ist doppelt oder scheiterte, kein Programm
+# (Codex-Plugin, Antigravity-Plugin oder eine zweite echte Kopie in ~/.agents/skills, .agents/skills,
+# ~/.gemini/config/skills, ~/.pi/agent/skills, ~/.config/opencode/skills, .opencode/skills und, wenn
+# OpenCode installiert ist, .claude/skills und ~/.claude/skills). Verglichen werden echte SKILL.md
+# über ihren aufgelösten Pfad (realpath): Ein Symlink auf dieselbe Datei ist keine zweite Kopie.
+# Die Zeile nennt den Befehl zum Entfernen der zweiten Kopie; das Skript löscht nie etwas.
+# "Konflikt" (nur install und update) heißt: Das Ziel in ~/.agents/skills ist belegt (Ordner ohne
+# SKILL.md, Symlink, Datei oder Skill fremder Herkunft laut Lock-Datei der skills-CLI). Die CLI
+# würde es vor dem Kopieren löschen; deshalb wird es übersprungen und gemeldet.
+# Exit: 0 nichts fehlt, nichts doppelt; 1 etwas fehlt, ist doppelt, im Konflikt oder scheiterte, kein Programm
 # da, ein ausdrücklich verlangtes Programm fehlt, oder Python 3 fehlt; 2 falscher Aufruf. Mit
 # --programm alle ist ein fehlendes Programm nur "übersprungen", solange das andere da ist.
 # Netz nur bei install, update und bei der Profil-Automatik.
 #
-# Umgebung: OM_AGENTS_SKILLS_DIR ersetzt den Prüfort ~/.agents/skills (für Tests). install
-# schreibt immer über die skills-CLI nach ~/.agents/skills.
+# Umgebung: OM_AGENTS_SKILLS_DIR ersetzt den Prüfort ~/.agents/skills (nur für Tests und check).
+# Die skills-CLI schreibt immer nach <os.homedir() von Node>/.agents/skills. Vor jedem schreibenden
+# Aufruf (install, update) ermittelt das Skript diesen Ort mit node und bricht ab, wenn er nicht
+# der geprüfte Ort ist (Windows: USERPROFILE statt HOME; gesetztes OM_AGENTS_SKILLS_DIR).
+# XDG_STATE_HOME: Ist es gesetzt, führt die CLI ihre Lock-Datei unter $XDG_STATE_HOME/skills/.
 #
 # CLI-Fakten Claude Code (am 12.12.2026 gegen claude 2.1.341 in Wegwerf-HOME belegt):
 # - claude plugin list --json: Liste von Objekten mit id ("om-core@om-skills"), scope, enabled.
 #   "da" heißt: ein Eintrag mit dieser id und enabled=true; scope user zählt immer, scope
 #   project und local nur, wenn projectPath (realpath) dieses Projekt ist.
 # - claude plugin marketplace list --json: Liste mit name, source, repo, und ref NUR wenn gepinnt.
-# - claude plugin marketplace add "<owner/repo>#<ref>" --scope local setzt die Ref (kein --ref-Schalter);
-#   list zeigt sie danach als Feld ref. Ohne Ref im Eintrag gilt er als ungepinnt und weicht vom
-#   Soll ab. .claude/settings.json wird nie angefasst (--scope local schreibt nach
-#   .claude/settings.local.json). Bekannte, aber abweichende Marketplaces fasst install nicht an.
+# - claude plugin marketplace add "<owner/repo>#<ref>" --scope local setzt die Ref (list: Feld ref;
+#   ohne Ref weicht er vom Soll ab). --scope local schreibt nach .claude/settings.local.json, nie
+#   nach settings.json. Bekannte, aber abweichende Marketplaces fasst install nicht an.
 # CLI-Fakten Agenten (am 15.12.2026 belegt: skills 1.11.0, codex-CLI 0.177.4, agy 1.5.31):
 # - npx skills@<version> add <owner/repo> -g -a codex -a pi -y --skill a --skill b kopiert die genannten
 #   Skills nach ~/.agents/skills/ und trägt commit in ~/.agents/.skill-lock.json ein. --skill geht
@@ -98,21 +107,21 @@ setup-matt-pocock-skills tdd to-spec to-tickets wayfinder implement implement-sp
 research domain-modeling codebase-design code-review pr retro wizard grill-me grilling handoff
 teach to-questionnaire wait-what writing-for-agents"
 
-# om-core-Skills für die Agenten (Profil team), Auswahl aus om-core 1.7.0:
-#   session-handoff, reflect, om-okf, os-audit: CLAUDE.md der Vorlage verlangt sie (Session-Ende,
-#   Tageslog, wiki-Pflege, Quartals-Audit);
-#   om-judge, om-grill, fable-mode: Prozess-Skills, die README und globale Regeln nennen.
-# Nicht dabei: daily-brief, hetzner-ssh, nocodb, opnform, uptime-kuma-api (Zugänge zu Davids
-# Servern und Diensten, brauchen persönliche Schlüssel) und om-storm-research (Recherche, kein
-# Teil des Vorlagen-Ablaufs). Claude Code bekommt ohnehin das ganze Plugin om-core.
-OM_CORE_SKILLS="session-handoff reflect om-okf os-audit om-judge om-grill fable-mode"
+# om-core-Skills für die Agenten (Profil team), Auswahl aus om-core 1.7.0: om-okf, os-audit
+# (CLAUDE.md verlangt wiki-Pflege und Quartals-Audit), om-judge, om-grill, fable-mode (Prozess-Skills).
+# session-handoff und reflect kommen als Projektkopie (KOPIEN, Regel oben, decisions/log.md).
+# Nicht dabei: daily-brief, hetzner-ssh, nocodb, opnform, uptime-kuma-api (persönliche Zugänge)
+# und om-storm-research. Claude Code bekommt ohnehin das ganze Plugin om-core.
+OM_CORE_SKILLS="om-okf os-audit om-judge om-grill fable-mode"
 
 AGENTS_DIR="${OM_AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"
 AGENTS_BASIS="${AGENTS_DIR%/*}"
 STEMPEL="$AGENTS_BASIS/.om-skills-update.json"   # Ergebnis und Zeitpunkt des letzten update
 SPERRE="$AGENTS_BASIS/.om-skills-update.lock"     # Ordner: nur ein update zugleich (mkdir ist atomar)
 SPERRE_MINUTEN=30                                 # ältere Sperre gilt als verwaist
-LOCK="$AGENTS_BASIS/.skill-lock.json"             # Buchführung der skills-CLI
+LOCK="$AGENTS_BASIS/.skill-lock.json"             # Buchführung der skills-CLI (global.mjs in 1.11.0)
+[ -n "${XDG_STATE_HOME:-}" ] && LOCK="$XDG_STATE_HOME/skills/.skill-lock.json"
+TAB="$(printf '\t')"
 PLUGIN_URL="https://raw.githubusercontent.com/mattpocock/skills/main/.claude-plugin/plugin.json"
 VERALTET_TAGE=14
 
@@ -152,8 +161,9 @@ PYFILE="$REPO_ROOT/.claude/scripts/om-skills.py"
 
 # Python unter nativem Windows schreibt CRLF; das \r fällt hier an der Grenze weg (pipefail
 # reicht den Exitcode von Python durch).
-# -I: nur die Standardbibliothek, nichts aus dem Arbeitsordner oder PYTHON*-Variablen.
-pyq() { $PY_CMD -I "$PYFILE" "$@" | tr -d '\r'; }
+# -I: nur die Standardbibliothek, nichts aus dem Arbeitsordner oder PYTHON*-Variablen. -I
+# verwirft auch PYTHONUTF8 aus find_python; -X utf8 setzt UTF-8 deshalb ausdrücklich (Windows).
+pyq() { $PY_CMD -I -X utf8 "$PYFILE" "$@" | tr -d '\r'; }
 # Projektbezogene CLI-Aufrufe laufen im Projektordner, auch wenn das Skript von woanders
 # gestartet wird (install.sh --project B aus Projekt A): --scope local und projectPath
 # beziehen sich auf den Arbeitsordner.
@@ -364,25 +374,96 @@ npx_befehl() {
   printf '%s' "$txt"
 }
 
-# npx_install <quelle> <skills...>: ruft die skills-CLI. Setzt FEHLER (leer bei Erfolg).
+# physisch <pfad>: Pfad mit aufgelösten Symlinks; gibt es ihn noch nicht, der des nächsten
+# vorhandenen Elternordners plus der Rest.
+physisch() {
+  local p="$1" rest="" basis
+  while [ -n "$p" ] && [ "$p" != "/" ] && [ ! -d "$p" ]; do
+    rest="/${p##*/}$rest"; p="${p%/*}"
+  done
+  [ -n "$p" ] || p="/"
+  basis="$(cd "$p" 2>/dev/null && pwd -P)" || basis="$p"
+  printf '%s%s' "${basis%/}" "$rest"
+}
+
+# cli_ort_pruefen: 0, wenn die skills-CLI dorthin schreibt, wo dieses Skript prüft. Die CLI nimmt
+# os.homedir() von Node (unter Windows USERPROFILE, nicht das HOME von Git Bash); deshalb fragt das
+# Skript node selbst. Setzt sonst FEHLER.
+cli_ort_pruefen() {
+  local nh soll ist
+  command -v node >/dev/null 2>&1 || { FEHLER="node fehlt (Node.js installieren)"; return 1; }
+  nh="$(node -e 'process.stdout.write(require("os").homedir())' 2>/dev/null | tr -d '\r')"
+  [ -n "$nh" ] || { FEHLER="Speicherort der skills-CLI nicht ermittelbar (node, os.homedir), nichts installiert"; return 1; }
+  if command -v cygpath >/dev/null 2>&1; then nh="$(cygpath -u "$nh" 2>/dev/null || printf '%s' "$nh")"; fi
+  soll="$(physisch "$nh/.agents/skills")"; ist="$(physisch "$AGENTS_DIR")"
+  case "$(uname -s 2>/dev/null)" in
+    MINGW* | MSYS* | CYGWIN*) # Windows-Pfade ohne Groß- und Kleinschreibung
+      soll="$(printf '%s' "$soll" | tr '[:upper:]' '[:lower:]')"; ist="$(printf '%s' "$ist" | tr '[:upper:]' '[:lower:]')" ;;
+  esac
+  [ "$soll" = "$ist" ] && return 0
+  FEHLER="die skills-CLI schreibt nach $(kurz "$nh/.agents/skills"), geprüft wird $(kurz "$AGENTS_DIR"); nichts installiert (Windows: HOME und USERPROFILE angleichen)"
+  return 1
+}
+
+# ziele_pruefen <quelle> <skills...>: setzt FREI (Namen, deren Ziel in ~/.agents/skills frei ist
+# oder laut Lock-Datei aus <quelle> stammt) und KONFLIKTE (Zeilen name|grund). Siehe om-skills.py ziele.
+ziele_pruefen() {
+  local q="$1" out name art grund
+  shift
+  FREI=""; KONFLIKTE=""
+  out="$(pyq ziele "$AGENTS_DIR" "$LOCK" "$q" "$@")" || return 1
+  while IFS="$TAB" read -r name art grund; do
+    [ -n "$name" ] || continue
+    case "$art" in
+      frei | eigen) FREI="$FREI $name" ;;
+      *) KONFLIKTE="$KONFLIKTE$name|$grund
+" ;;
+    esac
+  done <<EOF
+$out
+EOF
+  return 0
+}
+
+# konflikt_grund <name>: Grund aus KONFLIKTE oder leer.
+konflikt_grund() {
+  local z
+  while IFS= read -r z; do
+    case "$z" in "$1|"*) printf '%s' "${z#*|}"; return 0 ;; esac
+  done <<EOF
+${KONFLIKTE:-}
+EOF
+}
+
+# npx_install <quelle> <skills...>: ruft die skills-CLI nur für freie Ziele. Setzt FEHLER (leer
+# bei Erfolg) und KONFLIKTE (übersprungene, belegte Ziele).
 npx_install() {
   local q="$1" s out rc
   local -a befehl
   shift
-  FEHLER=""
+  FEHLER=""; KONFLIKTE=""
   befehl=(npx --yes "$SKILLS_CLI" add "$q" -g -a codex -a pi -y)
   for s in "$@"; do
     name_ok "$s" || { FEHLER="unzulässiger Skill-Name, nichts installiert"; return; }
-    befehl+=(--skill "$s")
   done
   if ! command -v npx >/dev/null 2>&1; then FEHLER="npx fehlt (Node.js installieren)"; return; fi
+  cli_ort_pruefen || return
+  ziele_pruefen "$q" "$@" || { FEHLER="Installationsziele nicht prüfbar, nichts installiert"; return; }
+  for s in $FREI; do befehl+=(--skill "$s"); done
+  [ -n "${FREI// /}" ] || return 0
   out="$(im_repo "${befehl[@]}" </dev/null 2>&1)"; rc=$?
   [ "$rc" -eq 0 ] || FEHLER="skills-CLI scheiterte (Exit $rc)"
 }
 
+# konflikt_zeile <name> <grund>: meldet ein belegtes Ziel (zählt als Fehler).
+konflikt_zeile() {
+  zeile "Agenten" "$1" "Konflikt: $(kurz "$AGENTS_DIR/$1") ist belegt ($2), nicht überschrieben; bitte selbst prüfen"
+  FEHLT=$((FEHLT + 1))
+}
+
 # agenten_installieren <om|matt> <fehlende...>: installiert und meldet je Skill.
 agenten_installieren() {
-  local art="$1" quelle befehl n
+  local art="$1" quelle befehl n k
   shift
   [ $# -gt 0 ] || return 0
   quelle="$OM_REPO"; [ "$art" = "matt" ] && quelle="$MATT_REPO"
@@ -390,7 +471,9 @@ agenten_installieren() {
   npx_install "$quelle" "$@"
   for n in "$@"; do
     skill_ort "$n" "$art"
-    if [ -n "$ORT" ]; then zeile "Agenten" "$n" "installiert"
+    k="$(konflikt_grund "$n")"
+    if [ -n "$k" ]; then konflikt_zeile "$n" "$k"
+    elif [ -n "$ORT" ]; then zeile "Agenten" "$n" "installiert"
     else
       [ -n "$FEHLER" ] || FEHLER="nach der Installation nicht in $(kurz "$AGENTS_DIR")"
       zeile "Agenten" "$n" "fehlgeschlagen: $FEHLER"; FEHLT=$((FEHLT + 1))
@@ -400,18 +483,19 @@ agenten_installieren() {
   for n in "$@"; do
     skill_ort "$n" "$art"
     [ -n "$ORT" ] && continue
+    [ -n "$(konflikt_grund "$n")" ] && continue
     if [ "$art" = "om" ]; then echo "Hinweis: om-core braucht Lesezugriff auf $OM_REPO. Von Hand: $befehl"
     else echo "Hinweis: von Hand: $befehl"; fi
     break
   done
 }
 
-# doppelt_pruefen <skills...>: meldet zweite Wege zu denselben Skills. Zählt jeden Fund als Fehler.
+# doppelt_pruefen <k:name|s:name...>: meldet zweite Wege zu denselben Skills. Zählt jeden Fund als
+# Fehler. k: die Projektkopie zählt (session-handoff, reflect), s: die Kopie in ~/.agents/skills.
 doppelt_pruefen() {
-  local p id ort n out
+  local id ort n out weg hinweis oc=0
   if command -v codex >/dev/null 2>&1; then
-    if out="$(codex plugin list --json 2>/dev/null)" && out="$(printf '%s' "$out" | pyq doppelt-codex mattpocock-skills@mattpocock om-core@om-skills)"; then
-      while IFS= read -r id; do
+    if out="$(codex plugin list --json 2>/dev/null)" && out="$(printf '%s' "$out" | pyq doppelt-codex mattpocock-skills@mattpocock om-core@om-skills)"; then      while IFS= read -r id; do
         [ -n "$id" ] || continue
         zeile "Agenten" "$id (Codex-Plugin)" "doppelt (zusätzlich zu $(kurz "$AGENTS_DIR"), entfernen: codex plugin remove $id)"
         FEHLT=$((FEHLT + 1))
@@ -435,15 +519,18 @@ EOF
       echo "Hinweis: agy plugin list --json nicht lesbar, Antigravity-Plugins nicht auf Doppelungen geprüft"
     fi
   fi
-  # Sonderorte einzelner Programme: Antigravity (hat Vorrang vor ~/.agents/skills), Pi, OpenCode.
-  for ort in "$HOME/.gemini/config/skills" "$HOME/.pi/agent/skills" "$HOME/.config/opencode/skills"; do
-    [ -d "$ort" ] || continue
-    for n in "$@"; do
-      [ -e "$ort/$n" ] || continue
-      zeile "Agenten" "$n" "doppelt (Kopie in $(kurz "$ort/$n"), entfernen: rm -rf $(kurz "$ort/$n"))"
-      FEHLT=$((FEHLT + 1))
-    done
-  done
+  # Zweite echte Kopien an allen Orten, die eines der vier Programme liest (om-skills.py kopien).
+  command -v opencode >/dev/null 2>&1 && oc=1
+  if ! out="$(pyq kopien "$AGENTS_DIR" "$REPO_ROOT" "$HOME" "$LOCK" "$oc" "$SKILLS_CLI" "$@")"; then
+    echo "Hinweis: Skill-Ordner nicht auf Doppelungen prüfbar"; return
+  fi
+  while IFS="$TAB" read -r n ort weg hinweis; do
+    [ -n "$n" ] || continue
+    zeile "Agenten" "$n" "doppelt (Kopie in $ort, ${hinweis:+$hinweis, }entfernen: $weg)"
+    FEHLT=$((FEHLT + 1))
+  done <<EOF
+$out
+EOF
 }
 
 # Stempel einmal lesen: STEMPEL_ALTER (Tage seit dem letzten erfolgreichen update oder "nie") und
@@ -474,8 +561,9 @@ bearbeite_agenten() {
   VORHANDEN=$((VORHANDEN + 1))
   echo "Agenten ($progs) lesen $(kurz "$AGENTS_DIR")"
   stempel_lesen
-  soll="$MATT_SOLL"
-  [ "$PROFIL" = "team" ] && soll="$soll $OM_CORE_SKILLS"
+  soll=""
+  for n in $MATT_SOLL; do soll="$soll s:$n"; done
+  if [ "$PROFIL" = "team" ]; then for n in $OM_CORE_SKILLS; do soll="$soll s:$n"; done; fi
   for n in $MATT_SOLL; do
     skill_ort "$n" matt
     if [ -n "$ORT" ]; then zeile "Agenten" "$n" "da"
@@ -497,13 +585,12 @@ bearbeite_agenten() {
     # shellcheck disable=SC2086
     agenten_installieren om $fehlt_om
   fi
-  if [ "$PROFIL" = "kunde" ]; then
-    soll="$soll $KOPIEN"
-    for k in $KOPIEN; do
-      if [ -f "$REPO_ROOT/.agents/skills/$k/SKILL.md" ]; then zeile "Agenten" "$k (Projektkopie)" "da"
-      else zeile "Agenten" "$k (Projektkopie)" "fehlt"; FEHLT=$((FEHLT + 1)); fi
-    done
-  fi
+  # Projektkopien session-handoff und reflect: in beiden Profilen (Regel im Kopf).
+  for k in $KOPIEN; do
+    soll="$soll k:$k"
+    if [ -f "$REPO_ROOT/.agents/skills/$k/SKILL.md" ]; then zeile "Agenten" "$k (Projektkopie)" "da"
+    else zeile "Agenten" "$k (Projektkopie)" "fehlt"; FEHLT=$((FEHLT + 1)); fi
+  done
   # shellcheck disable=SC2086
   doppelt_pruefen $soll
   # Aktualität: nur Warnung, kein Fehler (die Skills sind ja da, nur vielleicht alt).
@@ -522,33 +609,71 @@ bearbeite_agenten() {
 # 2. npx skills@<version> update -g --source mattpocock/skills (nur Matts Skills).
 # 3. Matts aktuelle plugin.json holen: neue Namen nachinstallieren, entfallene nur melden. Passt ein
 #    Name nicht zu ^[a-z0-9][a-z0-9-]*$, wird nichts nachinstalliert, und das update zählt als Fehler.
-# Sperre: Ordner ~/.agents/.om-skills-update.lock (mkdir ist atomar). Läuft schon ein update, endet
-# dieses mit Exit 0 ohne Wirkung. Eine Sperre älter als 30 Minuten gilt als verwaist und wird ersetzt.
 #    Ohne Netz gilt die Konstante MATT_SKILLS als Rückfall, das update zählt dann als Fehler.
-# 4. Ergebnis und Zeitpunkt in den Stempel schreiben. Exit 0 Erfolg, 1 Fehler.
-# sperre_holen: 0, wenn dieser Prozess die Sperre hat; räumt eine verwaiste Sperre vorher weg.
+# Sperre: Ordner ~/.agents/.om-skills-update.lock (mkdir ist atomar) mit der Prozessnummer des
+# Besitzers in pid. Läuft schon ein update (Prozess lebt), endet dieses mit Exit 0 ohne Wirkung.
+# Ersetzt wird eine Sperre nur, wenn ihr Prozess nicht mehr lebt, wenn sie ohne pid älter als 30
+# Minuten ist oder (Prozessnummer neu vergeben) älter als 24 Stunden. Am Ende entfernt jeder Lauf
+# nur seine eigene Sperre. Lässt sich die Sperre nicht anlegen (keine Schreibrechte): Exit 1.
+# 4. Jeden Skill der Liste nachprüfen: Fehlt danach eine SKILL.md, zählt das update als Fehler
+#    (die CLI überspringt nicht gefundene Skills, ohne immer mit Fehler zu enden).
+# Vor jedem Aufruf der CLI: Speicherort wie bei install prüfen (cli_ort_pruefen) und belegte Ziele
+#    nicht anfassen (Konflikt, zählt als Fehler).
+# 5. Ergebnis und Zeitpunkt in den Stempel schreiben; scheitert das Schreiben, Exit 1.
+#    Exit 0 Erfolg, 1 Fehler.
+# sperre_holen: Rückgabe 0: Sperre geholt, 1: ein anderes update läuft, 2: Sperre nicht anlegbar.
 sperre_holen() {
+  local pid
   mkdir -p "$AGENTS_BASIS" 2>/dev/null
-  mkdir "$SPERRE" 2>/dev/null && return 0
-  if [ -d "$SPERRE" ] && [ -n "$(find "$SPERRE" -maxdepth 0 -mmin +"$SPERRE_MINUTEN" 2>/dev/null)" ]; then
+  if mkdir "$SPERRE" 2>/dev/null; then printf '%s\n' "$$" >"$SPERRE/pid" 2>/dev/null; return 0; fi
+  [ -d "$SPERRE" ] || return 2
+  pid="$(cat "$SPERRE/pid" 2>/dev/null)"
+  case "$pid" in *[!0-9]*) pid="" ;; esac
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    [ -n "$(find "$SPERRE" -maxdepth 0 -mmin +1440 2>/dev/null)" ] || return 1
+    echo "Hinweis: Sperre älter als 24 Stunden entfernt"
+  elif [ -n "$pid" ]; then
+    echo "Hinweis: Sperre eines beendeten update (Prozess $pid) entfernt"
+  elif [ -n "$(find "$SPERRE" -maxdepth 0 -mmin +"$SPERRE_MINUTEN" 2>/dev/null)" ]; then
     echo "Hinweis: verwaiste Sperre (älter als $SPERRE_MINUTEN Minuten) entfernt"
-    rmdir "$SPERRE" 2>/dev/null && mkdir "$SPERRE" 2>/dev/null && return 0
+  else
+    return 1
   fi
+  rm -rf "$SPERRE" 2>/dev/null
+  mkdir "$SPERRE" 2>/dev/null || return 1
+  printf '%s\n' "$$" >"$SPERRE/pid" 2>/dev/null
+  return 0
+}
+
+# stempel <ergebnis> <meldung> <neu> <entfallen> <liste>: schreibt den Stempel; 1, wenn das scheitert.
+stempel() {
+  pyq stempel-schreiben "$STEMPEL" "$@" >/dev/null 2>&1 && return 0
+  echo "Fehler: Stempel $(kurz "$STEMPEL") ließ sich nicht schreiben"
   return 1
 }
 
 cmd_update() {
   local fehler="" n name ref gepinnt="" liste="" neu="" entfallen="" merke="" out rc json prc
-  if ! sperre_holen; then
+  local konflikt="" fehlen="" neu_da="" k
+  sperre_holen; rc=$?
+  if [ "$rc" -eq 1 ]; then
     echo "update läuft schon (Sperre $(kurz "$SPERRE")), nichts zu tun"
     return 0
+  elif [ "$rc" -ne 0 ]; then
+    echo "Fehler: Sperre $(kurz "$SPERRE") lässt sich nicht anlegen (Schreibrechte?), nichts aufgefrischt"
+    return 1
   fi
-  trap 'rmdir "$SPERRE" 2>/dev/null' EXIT
+  trap '[ "$(cat "$SPERRE/pid" 2>/dev/null)" = "$$" ] && rm -rf "$SPERRE"' EXIT
   trap 'exit 1' HUP INT TERM
   echo "update der Matt-Skills in $(kurz "$AGENTS_DIR"), $(date '+%Y-%m-%d %H:%M')"
   if ! command -v npx >/dev/null 2>&1; then
-    pyq stempel-schreiben "$STEMPEL" fehler "npx fehlt" "" "" ""
+    stempel fehler "npx fehlt" "" "" ""
     echo "npx fehlt (Node.js installieren), nichts aufgefrischt"; return 1
+  fi
+  FEHLER=""
+  if ! cli_ort_pruefen; then
+    stempel fehler "$FEHLER" "" "" ""
+    echo "Abbruch: $FEHLER"; return 1
   fi
   while IFS="$(printf '\t')" read -r name ref; do
     [ -n "$name" ] && [ -n "$ref" ] && gepinnt="$gepinnt $name"
@@ -560,6 +685,7 @@ EOF
     # shellcheck disable=SC2086
     npx_install "$MATT_REPO" $gepinnt
     [ -z "$FEHLER" ] || fehler="Pin lösen: $FEHLER"
+    konflikt="$konflikt$KONFLIKTE"
   fi
   out="$(im_repo npx --yes "$SKILLS_CLI" update -g -y --source "$MATT_REPO" </dev/null 2>&1)"; rc=$?
   printf '%s\n' "$out"
@@ -588,7 +714,25 @@ EOF
     # shellcheck disable=SC2086
     npx_install "$MATT_REPO" $neu
     [ -z "$FEHLER" ] || fehler="${fehler:+$fehler; }neue Skills: $FEHLER"
+    konflikt="$konflikt$KONFLIKTE"
+    for n in $neu; do [ -f "$AGENTS_DIR/$n/SKILL.md" ] && neu_da="$neu_da $n"; done
   fi
+  # Belegte Ziele: gemeldet, nicht angefasst, zählen als Fehler.
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    echo "Konflikt: $(kurz "$AGENTS_DIR/${k%%|*}") ist belegt (${k#*|}), nicht überschrieben; bitte selbst prüfen"
+    fehler="${fehler:+$fehler; }Konflikt bei ${k%%|*}"
+  done <<EOF
+$konflikt
+EOF
+  # Nachprüfung: Jeder Skill der Liste muss danach mit SKILL.md da sein.
+  if [ "$prc" -ne 4 ]; then
+    for n in $liste; do
+      name_ok "$n" || continue
+      [ -f "$AGENTS_DIR/$n/SKILL.md" ] || fehlen="$fehlen $n"
+    done
+  fi
+  [ -z "$fehlen" ] || fehler="${fehler:+$fehler; }nach dem update fehlen:$fehlen"
   while IFS="$(printf '\t')" read -r name ref; do
     [ -n "$name" ] || continue
     case " $liste " in *" $name "*) ;; *) entfallen="$entfallen $name" ;; esac
@@ -599,10 +743,10 @@ EOF
     echo "Hinweis: $n steht nicht mehr in Matts plugin.json; nicht gelöscht (entfernen: npx $SKILLS_CLI remove -g $n)"
   done
   if [ -z "$fehler" ]; then
-    pyq stempel-schreiben "$STEMPEL" ok "" "$neu" "$entfallen" "$merke"
+    stempel ok "" "$neu_da" "$entfallen" "$merke" || return 1
     echo "update fertig"; return 0
   fi
-  pyq stempel-schreiben "$STEMPEL" fehler "$fehler" "$neu" "$entfallen" "$merke"
+  stempel fehler "$fehler" "$neu_da" "$entfallen" "$merke"
   echo "update mit Fehlern: $fehler"; return 1
 }
 

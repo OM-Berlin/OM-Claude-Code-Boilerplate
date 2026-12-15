@@ -10,8 +10,9 @@
 // der Hook ist als experimentell markiert und kann sich mit einer neuen Version ändern.
 //
 // OpenCode -> Claude Code:
-// Grenzen: Befehle, Pfade und Muster über 32 KB sperrt es ohne Prüfung. Endet der Hook nicht
-// (Zeitlimit 10 Sekunden) oder startet er nicht, sperrt es ebenfalls.
+// Grenzen: Befehle, Pfade und Muster über 32 KB sperrt es ohne Prüfung. Nur Exitcode 0 des
+// Hooks gibt frei, 2 sperrt mit seiner Meldung, jeder andere Ausgang (anderer Exitcode,
+// Zeitlimit 10 Sekunden, Signal, Startfehler, fehlende Hook-Datei) sperrt mit "konnte nicht prüfen".
 //
 //   bash { command }               -> Bash { command }
 //   read { filePath }              -> Read { file_path }
@@ -24,8 +25,8 @@
 //
 // OpenCode lädt jede .js- oder .ts-Datei in .opencode/plugins/ von selbst. Das Plugin braucht
 // keine Pakete, nur Node-Standard und bash. Unter Windows sucht es Git Bash an den üblichen
-// Orten und nimmt nie das bash von WSL (unter Windows ungeprüft). Fehlt bash oder der Hook,
-// lässt es alles durch: Es ist eine Bremse, keine Sicherheitsgrenze.
+// Orten und nimmt nie das bash von WSL (unter Windows ungeprüft). Fehlt bash oder das ganze
+// Hook-Verzeichnis, lässt es alles durch: Es ist eine Bremse, keine Sicherheitsgrenze.
 // Geprüft mit OpenCode 1.19.6. Tests: bash .claude/hooks/tests/test-harness-hooks.sh
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -134,8 +135,10 @@ function check(cwd, tool, args) {
     const why = run.error ? run.error.message : `Signal ${run.signal ?? "unbekannt"}`;
     return `Gesperrt vom Plugin schutz-hooks: Der Hook ${name} lief nicht zu Ende (${why}), deshalb ist der Aufruf gesperrt.`;
   }
-  if (run.status !== BLOCKED_EXIT) return undefined;
-  return (run.stderr || "").trim() || `Gesperrt vom Hook ${name}`;
+  if (run.status === 0) return undefined;
+  if (run.status === BLOCKED_EXIT) return (run.stderr || "").trim() || `Gesperrt vom Hook ${name}`;
+  // Jeder andere Exitcode (1, 127 für eine fehlende Hook-Datei, ...): nicht geprüft, also sperren.
+  return `Gesperrt vom Plugin schutz-hooks: Der Hook ${name} konnte den Aufruf nicht prüfen (Exitcode ${run.status}), deshalb ist der Aufruf gesperrt.`;
 }
 
 // Liste der offenen Übergaben (leer: keine oder der Hook fehlt).

@@ -89,6 +89,98 @@ elif mode == "plugin-skills":
     if not all(name_ok(n) for n in namen):
         unzulaessig("Matts plugin.json")
     print("\n".join(namen))
+elif mode == "ziele":
+    # argv: skill-ordner lock-datei quelle namen... Vor jedem schreibenden Aufruf der skills-CLI:
+    # Die CLI löscht ein vorhandenes Ziel vor dem Kopieren (skills 1.11.0, installer.mjs). Ein
+    # Ziel darf sie nur bekommen, wenn es frei ist oder nachweislich aus derselben Quelle stammt
+    # (Eintrag in ihrer Lock-Datei, source gleich). Ausgabe je Name: name<TAB>frei|eigen|konflikt<TAB>grund
+    ordner, lockpfad, quelle = sys.argv[2:5]
+    try:
+        with open(lockpfad, encoding="utf-8") as f:
+            eintraege = json.load(f).get("skills") or {}
+        if not isinstance(eintraege, dict):
+            eintraege = {}
+    except Exception:
+        eintraege = {}
+    for n in sys.argv[5:]:
+        if not name_ok(n):
+            unzulaessig("der Installationsliste")
+        ziel = os.path.join(ordner, n)
+        e = eintraege.get(n)
+        aus_quelle = isinstance(e, dict) and str(e.get("source") or "").lower() == quelle.lower()
+        if not os.path.lexists(ziel):
+            print("%s\tfrei\t" % n)
+        elif os.path.islink(ziel):
+            print("%s\tkonflikt\tSymlink" % n)
+        elif not os.path.isdir(ziel):
+            print("%s\tkonflikt\tbelegt, kein Ordner" % n)
+        elif aus_quelle:
+            print("%s\teigen\t" % n)
+        elif os.path.isfile(os.path.join(ziel, "SKILL.md")):
+            print("%s\tkonflikt\tfremde Herkunft, nicht aus %s laut Lock-Datei" % (n, quelle))
+        else:
+            print("%s\tkonflikt\tbelegt ohne SKILL.md, eigene Dateien" % n)
+elif mode == "kopien":
+    # argv: skill-ordner projekt home lock-datei opencode(0/1) cli eintraege...; Eintrag k:name
+    # (Projektkopie zählt) oder s:name (Kopie im gemeinsamen Ordner zählt). Doppelt ist nur eine
+    # zweite echte SKILL.md mit anderem aufgelösten Pfad (realpath); ein Symlink auf dieselbe
+    # Datei ist keine Kopie. Ausgabe je Fund: name<TAB>anzeigepfad<TAB>entfernen-befehl<TAB>hinweis
+    ordner, projekt, home, lockpfad, opencode, cli = sys.argv[2:8]
+    try:
+        with open(lockpfad, encoding="utf-8") as f:
+            eintraege = json.load(f).get("skills") or {}
+        if not isinstance(eintraege, dict):
+            eintraege = {}
+    except Exception:
+        eintraege = {}
+    def anzeige(p):
+        for basis, kurz in ((projekt, ""), (home, "~/")):
+            if p.startswith(basis.rstrip(os.sep) + os.sep):
+                return kurz + os.path.relpath(p, basis).replace(os.sep, "/")
+        return p
+    orte = [("global", ordner), ("projekt", os.path.join(projekt, ".agents", "skills")),
+            ("x", os.path.join(home, ".gemini", "config", "skills")),
+            ("x", os.path.join(home, ".pi", "agent", "skills")),
+            ("x", os.path.join(home, ".config", "opencode", "skills")),
+            ("x", os.path.join(projekt, ".opencode", "skills"))]
+    if opencode == "1":
+        # .claude/skills liest außer Claude Code nur OpenCode.
+        orte += [("claude-projekt", os.path.join(projekt, ".claude", "skills")),
+                 ("x", os.path.join(home, ".claude", "skills"))]
+    for eintrag in sys.argv[8:]:
+        art, _, n = eintrag.partition(":")
+        if not name_ok(n):
+            unzulaessig("der Soll-Liste")
+        funde = []
+        for ort, basis in orte:
+            p = os.path.join(basis, n)
+            if os.path.isfile(os.path.join(p, "SKILL.md")):
+                funde.append((ort, p, os.path.realpath(os.path.join(p, "SKILL.md"))))
+        if len(funde) < 2:
+            continue
+        vorrang = ("projekt", "global") if art == "k" else ("global", "projekt")
+        haupt = next((f for o in vorrang for f in funde if f[0] == o), funde[0])
+        gesehen = {haupt[2]}
+        for ort, p, real in funde:
+            if real in gesehen:
+                continue
+            gesehen.add(real)
+            if art == "k" and ort == "claude-projekt" and haupt[0] == "projekt":
+                # Gewollter Spiegel für Claude Code; run-all.sh prüft, dass er gleich ist.
+                try:
+                    with open(real, "rb") as a, open(haupt[2], "rb") as b:
+                        if a.read() == b.read():
+                            continue
+                except OSError:
+                    pass
+            if os.path.islink(p):
+                weg = "rm " + anzeige(p)
+            elif ort == "global" and isinstance(eintraege.get(n), dict):
+                weg = "npx %s remove -g %s" % (cli, n)
+            else:
+                weg = "rm -rf " + anzeige(p)
+            hinweis = "die Projektkopie zählt" if haupt[0] == "projekt" and art == "k" else ""
+            print("%s\t%s\t%s\t%s" % (n, anzeige(p), weg, hinweis))
 elif mode == "lock-matt":
     # ~/.agents/.skill-lock.json: je Skill source, ref (nur wenn gepinnt). Ausgabe: name<TAB>ref
     try:

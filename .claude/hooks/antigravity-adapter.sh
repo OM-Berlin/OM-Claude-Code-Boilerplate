@@ -41,9 +41,21 @@
 # Grenzen gegen Umgehung über die Zeit (Antigravity lässt bei Zeitüberschreitung durch):
 # - pre-tool sperrt Aufrufe über 32 KB ohne Prüfung (Befehle, Pfade). Dateiinhalte bei
 #   pre-edit sind davon ausgenommen; die liest Python in linearer Zeit.
-# - Jeder innere Hook läuft mit eigenem Zeitlimit (8 Sekunden, unter dem timeout aus
-#   .agents/hooks.json). Wird es überschritten, beendet ein Wächter den Hook, und der
-#   Adapter sperrt. OM_HOOK_ZEITLIMIT (1 bis 8 Sekunden) ersetzt den Wert, nur für Tests.
+# - Alle inneren Hooks eines Aufrufs teilen sich ein Zeitbudget (8 Sekunden ab Start des
+#   Adapters, unter dem timeout aus .agents/hooks.json); grep_search mit vielen Includes
+#   bekommt also nicht je Muster neue 8 Sekunden. Wird das Budget überschritten, beendet ein
+#   Wächter den Hook, und der Adapter sperrt. OM_HOOK_ZEITLIMIT (1 bis 8 Sekunden) ersetzt
+#   den Wert, nur für Tests.
+# - Zwischendateien (Eingabe des inneren Hooks, bei Append samt altem Dateiinhalt) liegen in
+#   einem privaten Ordner aus mktemp -d (nur für den eigenen Benutzer lesbar, umask 077) und
+#   werden beim Ende des Adapters entfernt, auch nach einem Abbruch (trap).
+# - pre-tool: Lässt sich bei run_command, read_file, view_file oder grep_search das nötige Feld
+#   (CommandLine, Path, AbsolutePath, SearchPath oder Includes) nicht lesen, sperrt der Adapter.
+#
+# Projektwurzel bei pre-edit: je Dateiziel. Relative Pfade gelten ab cwd aus der Eingabe (sonst
+# ab dem ersten Arbeitsordner); Wurzel ist der passende Eintrag aus workspacePaths (der
+# längste, der das Ziel enthält), sonst die Git-Wurzel des Ziels, sonst cwd. So entscheidet
+# die Reihenfolge der Arbeitsordner nie über die Sperre.
 #
 # Tests: bash .claude/hooks/tests/test-harness-hooks.sh
 # bash, sed, tr und awk, für den Log-Schutz Python 3; bash 3.2 kompatibel (macOS).
@@ -51,7 +63,12 @@ set -uo pipefail
 # Byteweise arbeiten: In einer UTF-8-Umgebung brechen tr und sed bei ungültigen Bytes ab.
 export LC_ALL=C
 
+START=$SECONDS
 HOOKS="$(cd "$(dirname "$0")" && pwd)"
+# Privater Ordner für Zwischendateien, erst beim ersten Bedarf angelegt; weg beim Ende.
+TMPD=""
+trap '[ -n "$TMPD" ] && rm -rf "$TMPD"' EXIT
+trap 'exit 1' HUP INT TERM
 payload="$(tr '\r\n' '  ')"
 GRENZE=32768
 ZEITLIMIT=8
@@ -129,29 +146,34 @@ deny() {
   exit 0
 }
 
-# hook_mit_zeitlimit <hook> <json>: startet .claude/hooks/<hook> mit dem JSON auf stdin und
-# höchstens ZEITLIMIT Sekunden. Setzt RC (Exitcode), REASON (stderr) und ZEIT_UM (1, wenn der
+# hook_mit_zeitlimit <hook> <json> [<wurzel>]: startet .claude/hooks/<hook> mit dem JSON auf
+# stdin und höchstens so lange, wie vom Budget (ZEITLIMIT Sekunden ab Start) übrig ist. Setzt RC (Exitcode), REASON (stderr) und ZEIT_UM (1, wenn der
 # Wächter den Hook beenden musste). macOS hat kein GNU timeout: Der Wächter ist ein eigener
 # Hintergrundprozess, der alle 0,2 Sekunden nachsieht und am Ende den Hook samt Kindern beendet.
 # Alle Kanäle des Hooks und des Wächters gehen in Dateien, damit Antigravity nicht auf sie wartet.
 hook_mit_zeitlimit() {
-  local hook="$1" eingabe="$2" tmp pid waechter
+  local hook="$1" eingabe="$2" wurzel="${3:-$root}" tmp pid waechter rest um
   RC=1; REASON=""; ZEIT_UM=0
-  # Ohne sleep und rm (sehr knapper PATH) kein Wächter: dann wie früher direkt, das Zeitlimit
-  # aus .agents/hooks.json bleibt die Grenze.
-  if ! command -v sleep >/dev/null 2>&1 || ! command -v rm >/dev/null 2>&1; then
-    REASON="$(printf '%s' "$eingabe" | HOOK_AUSGABE= CLAUDE_PROJECT_DIR="$root" bash "$HOOKS/$hook" 2>&1 >/dev/null)"
+  rest=$((ZEITLIMIT - (SECONDS - START)))
+  if [ "$rest" -lt 1 ]; then ZEIT_UM=1; return 0; fi
+  # Ohne sleep, rm oder mktemp (sehr knapper PATH) kein Wächter: dann wie früher direkt, das
+  # Zeitlimit aus .agents/hooks.json bleibt die Grenze.
+  if ! command -v sleep >/dev/null 2>&1 || ! command -v rm >/dev/null 2>&1 || ! command -v mktemp >/dev/null 2>&1; then
+    REASON="$(printf '%s' "$eingabe" | HOOK_AUSGABE= CLAUDE_PROJECT_DIR="$wurzel" bash "$HOOKS/$hook" 2>&1 >/dev/null)"
     RC=$?
     return 0
   fi
-  tmp="${TMPDIR:-/tmp}/om-agy.$$.$RANDOM$RANDOM"
-  ( set -C; : >"$tmp" ) 2>/dev/null || return 0
-  printf '%s' "$eingabe" >"$tmp.in"
-  HOOK_AUSGABE= CLAUDE_PROJECT_DIR="$root" bash "$HOOKS/$hook" <"$tmp.in" >/dev/null 2>"$tmp" &
+  um="$(umask)"; umask 077
+  [ -n "$TMPD" ] || TMPD="$(mktemp -d "${TMPDIR:-/tmp}/om-agy.XXXXXX" 2>/dev/null)" || TMPD=""
+  if [ -z "$TMPD" ] || [ ! -d "$TMPD" ]; then umask "$um"; TMPD=""; return 0; fi
+  tmp="$TMPD/hook.$RANDOM$RANDOM"
+  if ! { printf '%s' "$eingabe" >"$tmp.in" && : >"$tmp"; }; then umask "$um"; return 0; fi
+  umask "$um"
+  HOOK_AUSGABE= CLAUDE_PROJECT_DIR="$wurzel" bash "$HOOKS/$hook" <"$tmp.in" >/dev/null 2>>"$tmp" &
   pid=$!
   (
     i=0
-    while [ "$i" -lt $((ZEITLIMIT * 5)) ]; do
+    while [ "$i" -lt $((rest * 5)) ]; do
       kill -0 "$pid" 2>/dev/null || exit 0
       sleep 0.2
       i=$((i + 1))
@@ -189,7 +211,7 @@ UNICODE_GRUND="Gesperrt vom Adapter antigravity-adapter.sh: Der Aufruf enthält 
 # wie bei Claude Code (JSON auf stdout).
 # Erstes Argument: Projektordner. Jeder Fehler endet mit Exitcode 1, der Adapter sperrt dann.
 UEBERSETZER='
-import json, os, sys
+import json, os, subprocess, sys
 root = sys.argv[1]
 d = json.loads(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
 call = d["toolCall"]
@@ -200,15 +222,38 @@ elif name in ("write_to_file", "replace_file_content", "multi_replace_file_conte
     path = a["TargetFile"]
 else:
     sys.exit(1)
-if not isinstance(path, str) or not path:
+if not isinstance(path, str) or not path or "\x00" in path:
     sys.exit(1)
+# Projektwurzel je Dateiziel: passender Arbeitsordner (der längste), sonst Git-Wurzel, sonst cwd.
+cwd = d.get("cwd")
+basis = cwd if isinstance(cwd, str) and os.path.isdir(cwd) else root
+voll = os.path.normpath(path if os.path.isabs(path) else os.path.join(basis, path))
+def drin(w, p):
+    w = w.rstrip("/\\") or w
+    return os.path.normcase(p) == os.path.normcase(w) or os.path.normcase(p).startswith(os.path.normcase(w) + os.sep)
+ws = [w for w in (d.get("workspacePaths") or []) if isinstance(w, str) and w and os.path.isdir(w)]
+treffer = [w for w in ws if drin(os.path.normpath(os.path.abspath(w)), voll) or drin(os.path.realpath(w), os.path.realpath(voll))]
+if treffer:
+    wurzel = max(treffer, key=lambda w: len(os.path.realpath(w)))
+else:
+    wurzel, ordner = "", os.path.dirname(voll)
+    while ordner and not os.path.isdir(ordner) and os.path.dirname(ordner) != ordner:
+        ordner = os.path.dirname(ordner)
+    try:
+        wurzel = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=ordner, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, universal_newlines=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        wurzel = ""
+    wurzel = wurzel or basis
+if "\n" in wurzel or "\r" in wurzel:
+    sys.exit(1)
+path = voll
 if name == "edit_file":
     tool, ti = "Edit", {"file_path": path, "old_string": a["Target"], "new_string": a["Replacement"]}
 elif name in ("write_file", "write_to_file"):
     inhalt = a["Content"] if name == "write_file" else a["CodeContent"]
     tool, ti = "Write", {"file_path": path, "content": inhalt}
     if a.get("Append") is True:
-        voll = path if os.path.isabs(path) else os.path.join(root, path)
         if os.path.exists(voll):
             with open(voll, "rb") as f:
                 alt = f.read().decode("utf-8", "surrogateescape")
@@ -235,7 +280,7 @@ else:
     tool, ti = "MultiEdit", {"file_path": path, "edits": edits}
 if not all(isinstance(v, (str, list)) for v in ti.values()):
     sys.exit(1)
-sys.stdout.write(json.dumps({"tool_name": tool, "cwd": root, "tool_input": ti}))
+sys.stdout.write(wurzel + "\n" + json.dumps({"tool_name": tool, "cwd": wurzel, "tool_input": ti}))
 '
 
 case "${1:-}" in
@@ -263,6 +308,19 @@ case "${1:-}" in
     elif [ -n "$(raw_json SearchPath)" ]; then
       tool="Grep"; field="path"; key="SearchPath"
     fi
+    # Das Feld, das das Werkzeug braucht, muss lesbar da sein; sonst ist nichts geprüft.
+    werkzeug="$(printf '%s' "$payload" |
+      sed -E -n 's/.*"toolCall"[[:space:]]*:[[:space:]]*\{[^{}]*"name"[[:space:]]*:[[:space:]]*"([^"\\]*)".*/\1/p' | head -n 1)"
+    pflicht=""
+    case "$werkzeug" in
+      run_command) [ "$key" = CommandLine ] || pflicht="CommandLine" ;;
+      read_file) [ "$key" = Path ] || pflicht="Path" ;;
+      view_file) [ "$key" = AbsolutePath ] || pflicht="AbsolutePath" ;;
+      grep_search) [ "$key" = SearchPath ] || [ -n "$(raw_json Includes)" ] ||
+        case "$payload" in *'"Includes"'*'['*) ;; *) pflicht="SearchPath oder Includes" ;; esac ;;
+    esac
+    [ -z "$pflicht" ] ||
+      deny "Gesperrt vom Adapter antigravity-adapter.sh: Bei $werkzeug fehlt das Feld $pflicht oder es lässt sich nicht lesen, deshalb ist der Aufruf gesperrt."
     if [ -n "$key" ]; then
       json_decode "$(raw_json "$key")"
       [ "$UNREADABLE" = 0 ] || deny "$UNICODE_GRUND"
@@ -303,15 +361,19 @@ case "${1:-}" in
     # dann, außer der Schalter logSchutz steht auf "aus".
     claude='{"tool_name":"Write"}'
     lesbar=0
+    ziel_root=""
     PY_CMD=""
     if . "$HOOKS/find-python.sh" 2>/dev/null && find_python; then
       out="$(printf '%s' "$payload" | $PY_CMD -c "$UEBERSETZER" "$root" 2>/dev/null)"
       if [ $? -eq 0 ] && [ -n "$out" ]; then
-        claude="$out"
-        lesbar=1
+        # Zeile 1: Projektwurzel für dieses Dateiziel, Zeile 2: Aufruf wie bei Claude Code.
+        ziel_root="$(printf '%s\n' "$out" | head -n 1)"
+        claude="$(printf '%s\n' "$out" | sed 1d)"
+        [ -n "$ziel_root" ] && [ -n "$claude" ] && lesbar=1
       fi
+      [ "$lesbar" = 1 ] || claude='{"tool_name":"Write"}'
     fi
-    hook_mit_zeitlimit protect-logs.sh "$claude"
+    hook_mit_zeitlimit protect-logs.sh "$claude" "${ziel_root:-$root}"
     reason="$REASON"; rc=$RC
     if [ "$ZEIT_UM" = 1 ]; then
       deny "Log-Schutz: Der Hook protect-logs.sh brauchte länger als $ZEITLIMIT Sekunden, deshalb ist die Dateiänderung gesperrt."

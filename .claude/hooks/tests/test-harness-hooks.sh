@@ -311,6 +311,53 @@ printf '%s\n' '#!/usr/bin/env bash' 'exit 3' >"$WORK/kaputt/hooks/block-dangerou
 OUT="$(printf '{"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}}}' | bash "$WORK/kaputt/hooks/antigravity-adapter.sh" pre-tool 2>&1)"
 [ "$(field "$OUT" "d['decision']")" = deny ] && ok || bad "Antigravity: Hook endet mit 3, Adapter lehnt ab" "$OUT"
 
+# M1: Fehlt das Feld, das das Werkzeug braucht, oder ist es unlesbar, sperrt der Adapter.
+agy_tool run_command "{'Cwd':P}" deny "run_command ohne CommandLine"
+agy_tool run_command "{'CommandLine':['git','reset'],'Cwd':P}" deny "run_command mit CommandLine als Liste"
+agy_tool read_file "{'StartLine':1}" deny "read_file ohne Path"
+agy_tool view_file "{'AbsolutePath':7}" deny "view_file mit Zahl statt Pfad"
+agy_tool grep_search "{'Query':'KEY'}" deny "grep_search ohne SearchPath und Includes"
+case "$(field "$OUT" "d['reason']")" in *"fehlt das Feld"*) ok ;; *) bad "Antigravity: Grund nennt das fehlende Feld" "$OUT" ;; esac
+
+# H4: Mehrere Arbeitsordner: Die Wurzel richtet sich nach dem Dateiziel, nicht nach der Reihenfolge.
+P2="$WORK/projekt2"
+mkdir -p "$P2/brainstorms/tageslog"; printf 'erste Zeile\n' > "$P2/brainstorms/tageslog/2026-12-01.md"
+git -C "$P2" init -q 2>/dev/null
+for ws in "[P, os.environ['P2']]" "[os.environ['P2'], P]"; do
+  P2="$P2" json "{'workspacePaths':$ws,'toolCall':{'name':'edit_file','args':{'Path':os.environ['P2']+'/brainstorms/tageslog/2026-12-01.md','Target':'erste Zeile','Replacement':'x'}}}"
+  P2="$P2" run "$AGY" PreToolUse edit_file "$J"
+  [ "$(field "$OUT" "d['decision']")" = deny ] && ok || bad "Antigravity: Tageslog im zweiten Arbeitsordner geschützt ($ws)" "$OUT"
+done
+P2="$P2" json "{'workspacePaths':[P, os.environ['P2']],'cwd':os.environ['P2'],'toolCall':{'name':'edit_file','args':{'Path':'brainstorms/tageslog/2026-12-01.md','Target':'erste Zeile','Replacement':'x'}}}"
+P2="$P2" run "$AGY" PreToolUse edit_file "$J"
+[ "$(field "$OUT" "d['decision']")" = deny ] && ok || bad "Antigravity: relativer Pfad gilt ab cwd" "$OUT"
+mkdir -p "$WORK/ohne-ws/brainstorms/tageslog"; printf 'a\n' > "$WORK/ohne-ws/brainstorms/tageslog/2026-12-01.md"; git -C "$WORK/ohne-ws" init -q 2>/dev/null
+W="$WORK/ohne-ws" json "{'workspacePaths':[P],'toolCall':{'name':'write_file','args':{'Path':os.environ['W']+'/brainstorms/tageslog/2026-12-01.md','Content':'neu','Overwrite':True}}}"
+W="$WORK/ohne-ws" run "$AGY" PreToolUse write_file "$J"
+[ "$(field "$OUT" "d['decision']")" = deny ] && ok || bad "Antigravity: Ziel außerhalb der Arbeitsordner, Git-Wurzel des Ziels zählt" "$OUT"
+
+# H5: Zwischendateien in einem privaten Ordner (nur für den eigenen Benutzer), danach weg.
+mkdir -p "$WORK/priv/hooks" "$WORK/tmpd"
+cp "$ROOT/.claude/hooks/antigravity-adapter.sh" "$ROOT/.claude/hooks/find-python.sh" "$WORK/priv/hooks/"
+printf '%s\n' '#!/usr/bin/env bash' 'ls -ld "$TMPDIR"/om-agy.* >&2; exit 2' > "$WORK/priv/hooks/block-dangerous-commands.sh"
+OUT="$(printf '{"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}}}' | TMPDIR="$WORK/tmpd" bash "$WORK/priv/hooks/antigravity-adapter.sh" pre-tool 2>&1)"
+case "$(field "$OUT" "d['reason']")" in "drwx------"*"om-agy."*) ok ;; *) bad "Antigravity: Zwischenordner nur für den Benutzer" "$OUT" ;; esac
+[ -z "$(ls -A "$WORK/tmpd")" ] && ok || bad "Antigravity: Zwischenordner nach dem Lauf entfernt" "$(ls -la "$WORK/tmpd")"
+printf '%s\n' '#!/usr/bin/env bash' 'sleep 5' > "$WORK/priv/hooks/block-dangerous-commands.sh"
+printf '{"toolCall":{"name":"run_command","args":{"CommandLine":"ls"}}}' | TMPDIR="$WORK/tmpd" bash "$WORK/priv/hooks/antigravity-adapter.sh" pre-tool >/dev/null 2>&1 &
+apid=$!; sleep 1; kill -TERM "$apid" 2>/dev/null; wait "$apid" 2>/dev/null; sleep 0.3
+[ -z "$(ls -A "$WORK/tmpd")" ] && ok || bad "Antigravity: Zwischenordner auch nach Abbruch entfernt" "$(ls -la "$WORK/tmpd")"
+
+# M2: Ein Zeitbudget für alle inneren Prüfungen eines Aufrufs.
+mkdir -p "$WORK/budget/hooks"
+cp "$ROOT/.claude/hooks/antigravity-adapter.sh" "$ROOT/.claude/hooks/find-python.sh" "$WORK/budget/hooks/"
+printf '%s\n' '#!/usr/bin/env bash' 'sleep 1' 'exit 0' > "$WORK/budget/hooks/block-dangerous-commands.sh"
+t0="$(date +%s)"
+OUT="$(printf '{"toolCall":{"name":"grep_search","args":{"SearchPath":"/x","Includes":["a","b","c","d","e"]}}}' | OM_HOOK_ZEITLIMIT=2 bash "$WORK/budget/hooks/antigravity-adapter.sh" pre-tool 2>&1)"
+dauer=$(( $(date +%s) - t0 ))
+case "$(field "$OUT" "d['decision'] + ' ' + d['reason']")" in "deny "*"länger als 2 Sekunden"*) ok ;; *) bad "Antigravity: Budget gilt für alle Muster zusammen" "$OUT" ;; esac
+[ "$dauer" -le 4 ] && ok || bad "Antigravity: Budget hält die Gesamtdauer klein" "$dauer s"
+
 # --- Pi (.pi/extensions/schutz-hooks.ts) ---
 if ! command -v node >/dev/null 2>&1; then
   echo "Node fehlt, Pi-Teil übersprungen"
@@ -318,6 +365,7 @@ else
   cat > "$WORK/pi-test.mjs" <<'JS'
 import { pathToFileURL } from "node:url";
 const [file, cwd] = process.argv.slice(2);
+const same = (got, want, label) => console.log(got === want ? "ok" : `FAIL ${label}: ${got} statt ${want}`);
 const ext = await import(pathToFileURL(file).href);
 const handlers = {};
 ext.default({ on: (name, fn) => { handlers[name] = fn; } });
@@ -343,10 +391,39 @@ const cases = [
   ["edit", { path: "tageslog/2026-12-01.md", edits: [{ oldText: "erste Zeile\n", newText: "erste Zeile\nzweite Zeile\n" }] }, false],
   ["edit", { path: "tageslog/2026-12-01.md", edits: JSON.stringify([{ oldText: "erste Zeile", newText: "geändert" }]) }, true],
   ["edit", { path: "tageslog/2026-12-01.md", oldText: "erste Zeile", newText: "geändert" }, true],
+  // H1: Schreibweisen, die Pi vor dem Zugriff normalisiert (führendes @, file://, @ vor absolutem Pfad).
+  ["write", { path: "@tageslog/2026-12-01.md", content: "neu\n" }, true],
+  ["write", { path: "@" + cwd + "/tageslog/2026-12-01.md", content: "neu\n" }, true],
+  ["write", { path: pathToFileURL(cwd + "/tageslog/2026-12-01.md").href, content: "neu\n" }, true],
+  ["edit", { path: "@tageslog/2026-12-01.md", edits: [{ oldText: "erste Zeile", newText: "geändert" }] }, true],
+  ["read", { path: "@../.env.local" }, true],
+  ["grep", { pattern: "KEY", path: "@../.env" }, true],
+  // H2: Pi rechnet jede Ersetzung gegen den Ausgangsstand; Tausch zweier Zeilen ist eine Änderung.
+  ["edit", { path: "tageslog/2026-12-03.md", edits: [{ oldText: "eins", newText: "zwei" }, { oldText: "zwei", newText: "eins" }] }, true],
+  ["edit", { path: "tageslog/2026-12-03.md", edits: [{ oldText: "zwei\n", newText: "zwei\ndrei\n" }] }, false],
+  // Braucht Pi seine unscharfe Suche, lässt sich das nicht nachrechnen: gesperrt.
+  ["edit", { path: "tageslog/2026-12-03.md", edits: [{ oldText: "zwei  \n", newText: "zwei\ndrei\n" }] }, true],
 ];
+// H1: Normalisierung wie Pi 1.10.0, auch die Windows- und Home-Fälle.
+{
+  const same0 = (got, want, label) => console.log(got === want ? "ok" : `FAIL ${label}: ${got} statt ${want}`);
+  same0(ext.piNormalize("~/a/b", { home: "/h" }), "/h/a/b", "~ wird zum Home");
+  same0(ext.piNormalize("@x", { stripAtPrefix: true }), "x", "@ fällt weg");
+  same0(ext.piNormalize("a\u00A0b", { normalizeUnicodeSpaces: true }), "a b", "Unicode-Leerzeichen");
+  same0(ext.piNormalize("/c/Users/a", { platform: "win32" }), "C:\\Users\\a", "Git-Bash-Pfad unter Windows");
+  same0(ext.normalizeWindowsShellPath("/mnt/d/x/y"), "D:\\x\\y", "WSL-Pfad");
+  same0(ext.piReadPath("Bild 1.30 PM.png", "/r", (p) => p === "/r/Bild 1.30\u202FPM.png"), "/r/Bild 1.30\u202FPM.png", "read: Schreibweise von macOS-Screenshots");
+  // Gegen das installierte Pi selbst, wenn es da ist (gleiches Ergebnis wie resolveToCwd).
+  if (process.env.PI_DIST) {
+    const pu = await import(pathToFileURL(process.env.PI_DIST + "/core/tools/path-utils.js").href);
+    for (const p of ["@a/b.md", "~/x/y", "file:///tmp/z.md", "../q", "/abs/@k", "a\u2003b", "@~/t"]) {
+      same0(ext.piResolve(p, "/w/d"), pu.resolveToCwd(p, "/w/d"), `wie Pi: ${p}`);
+      same0(ext.piReadPath(p, cwd), pu.resolveReadPath(p, cwd), `read wie Pi: ${p}`);
+    }
+  }
+}
 // bash unter Windows: Git Bash an den üblichen Orten, nie das bash von WSL.
 const { findBash, makeBashResolver } = ext;
-const same = (got, want, label) => console.log(got === want ? "ok" : `FAIL ${label}: ${got} statt ${want}`);
 const fs = (...files) => (p) => files.includes(p);
 const winEnv = (extra = {}) => ({ ProgramFiles: "C:\\Program Files", LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local", ...extra });
 same(findBash("darwin", {}, () => false), "bash", "macOS: bash aus dem PATH");
@@ -387,6 +464,11 @@ same(ext.hookPath("C:\\Users\\Jürgen Müller\\Lehrgang KI"),
   same(JSON.parse(calls[0].opts.input).tool_name, "Bash", "Windows: PowerShell-Befehl geht als Bash an den Hook");
   same(calls[0].opts.env.HOOK_AUSGABE, "", "HOOK_AUSGABE aus der Shell wird für den Hook geleert");
   same(ext.check(cwd, "bash", { command: "git status" }, { bash: () => gitBash, spawn: spawn(0) }), undefined, "Windows: Exitcode 0 lässt durch");
+  // H3: Nur 0 gibt frei; jeder andere Exitcode heißt "nicht geprüft" und sperrt.
+  for (const code of [1, 3, 127]) {
+    same((ext.check(cwd, "bash", { command: "git status" }, { bash: () => gitBash, spawn: spawn(code) }) || "").includes(`konnte den Aufruf nicht prüfen (Exitcode ${code})`),
+      true, `Exitcode ${code} sperrt`);
+  }
   same(/lief nicht zu Ende/.test(ext.check(cwd, "bash", { command: "git status" }, { bash: () => gitBash, spawn: spawn(null, { error: new Error("ENOENT") }) }) || ""),
     true, "bash startet nicht: Aufruf wird gesperrt");
   same(/lief nicht zu Ende/.test(ext.check(cwd, "bash", { command: "git status" }, { bash: () => gitBash, spawn: spawn(null, { signal: "SIGTERM", error: Object.assign(new Error("spawnSync bash ETIMEDOUT"), { code: "ETIMEDOUT" }) }) }) || ""),
@@ -422,7 +504,13 @@ process.env.HOOK_AUSGABE = "json";
 delete process.env.HOOK_AUSGABE;
 JS
   mkdir -p "$PROJ/.pi/extensions" && cp "$ROOT/.pi/extensions/schutz-hooks.ts" "$PROJ/.pi/extensions/"
-  out="$(node --experimental-strip-types --no-warnings "$WORK/pi-test.mjs" \
+  # Liegt Pi selbst vor, vergleicht der Test die Pfade mit Pis eigenen Funktionen.
+  PI_DIST=""
+  pibin="$(command -v pi 2>/dev/null)" && pireal="$($PY_CMD -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$pibin")" &&
+    [ -f "$(dirname "$pireal")/../dist/core/tools/path-utils.js" ] && PI_DIST="$(cd "$(dirname "$pireal")/../dist" && pwd)"
+  [ -n "$PI_DIST" ] || for d in "$HOME/.local/lib/node_modules/@earendil-works/pi-coding-agent/dist"; do [ -f "$d/core/tools/path-utils.js" ] && PI_DIST="$d"; done
+  printf 'eins\nzwei\n' > "$PROJ/brainstorms/tageslog/2026-12-03.md"
+  out="$(PI_DIST="$PI_DIST" node --experimental-strip-types --no-warnings "$WORK/pi-test.mjs" \
     "$PROJ/.pi/extensions/schutz-hooks.ts" "$PROJ/brainstorms" 2>&1)"
   case "$out" in
     *ERR_UNKNOWN_FILE_EXTENSION* | *"bad option"*) echo "Node kann TypeScript nicht direkt laden, Pi-Teil übersprungen" ;;
@@ -517,10 +605,19 @@ same(findBash("win32", { PATH: "C:\\Windows\\System32" }, fs("C:\\Windows\\Syste
   catch (e) { why = String(e && e.message); }
   same(/lief nicht zu Ende/.test(why), true, "Hook ohne Exitcode sperrt");
 }
+{
+  const ex = await plugin.server({ directory: dir.replace(/projekt$/, "oc-exit"), worktree: dir });
+  const versuch = async (tool, args) => { try { await ex["tool.execute.before"]({ tool, sessionID: "s1", callID: "c1" }, { args }); return ""; } catch (e) { return String(e && e.message); } };
+  same(/konnte den Aufruf nicht prüfen \(Exitcode 3\)/.test(await versuch("bash", { command: "git status" })), true, "Exitcode 3 sperrt");
+  same(/konnte den Aufruf nicht prüfen \(Exitcode 127\)/.test(await versuch("write", { filePath: "/x/a.md", content: "x" })), true, "fehlender Log-Schutz (127) sperrt");
+}
 JS
   # Projekt, dessen Hook sich selbst mit einem Signal beendet (Exitcode null in spawnSync).
   mkdir -p "$WORK/oc-kaputt/.claude/hooks"
   printf '%s\n' '#!/usr/bin/env bash' 'kill -KILL $$' >"$WORK/oc-kaputt/.claude/hooks/block-dangerous-commands.sh"
+  # H3: Hook endet mit 3, Log-Schutz fehlt (bash endet mit 127): beides sperrt.
+  mkdir -p "$WORK/oc-exit/.claude/hooks"
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 3' >"$WORK/oc-exit/.claude/hooks/block-dangerous-commands.sh"
   out="$(node "$WORK/oc-test.mjs" "$WORK/oc-plugin.mjs" "$PROJ" "$WORK/oc-kaputt" 2>&1)"
   while IFS= read -r line; do
     case "$line" in ok) ok ;; *) bad "OpenCode: $line" ;; esac

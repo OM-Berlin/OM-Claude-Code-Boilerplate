@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Logik des Log-Schutzes. Einstieg ist protect-logs.sh, dort steht der ganze Kopfkommentar
 # (was, warum, Lücken, Lauf). Kurz: Vor jeder Dateiänderung durch Claude Code (Write, Edit,
-# MultiEdit) oder Codex (apply_patch) berechnet das Skript den neuen Inhalt jeder betroffenen
+# MultiEdit), Codex (apply_patch) oder Pi (PiEdit, siehe pi_ersetzen) berechnet das Skript den neuen Inhalt jeder betroffenen
 # Datei und vergleicht ihn mit dem Inhalt auf der Platte:
 #
 #   decisions/log.md, brainstorms/tageslog/*.md   nur anhängen (alter Inhalt bleibt Präfix,
@@ -32,7 +32,7 @@ import time
 import unicodedata
 
 PREFIX = "Log-Schutz: "
-WERKZEUGE = ("Write", "Edit", "MultiEdit", "apply_patch")
+WERKZEUGE = ("Write", "Edit", "MultiEdit", "PiEdit", "apply_patch")
 VERLAUF = "## Verlauf"
 UNKLAR = object()  # Inhalt lässt sich nicht sicher berechnen
 SCHALTER = ("logSchutz", "sessionFlush")
@@ -408,11 +408,41 @@ def ersetzen(inhalt, e):
     return t.replace(alt, neu) if alle else t.replace(alt, neu, 1)
 
 
+def pi_ersetzen(inhalt, edits):
+    """edit von Pi 1.10.0 (edit-diff.js, applyEditsToNormalizedContent): Jede Ersetzung wird im
+    ursprünglichen Inhalt gesucht und an ihrer ursprünglichen Stelle eingesetzt, nicht nacheinander.
+    Nachgerechnet wird nur der eindeutige wörtliche Fall. Braucht Pi seine unscharfe Suche
+    (Leerraum, typografische Zeichen), mehrere Treffer oder überlappende Stellen, ist das
+    Ergebnis UNKLAR und eine geschützte Datei gesperrt."""
+    paare = [(lf(text_feld(e, "old_string")), lf(text_feld(e, "new_string"))) for e in edits]
+    if inhalt is None or inhalt is UNKLAR:
+        return inhalt  # ohne Datei scheitert Pi selbst
+    bom = "\ufeff" if inhalt.startswith("\ufeff") else ""
+    t = lf(inhalt[len(bom):])
+    stellen = []
+    for alt, neu in paare:
+        if alt == "" or t.count(alt) != 1:
+            return UNKLAR
+        stellen.append((t.find(alt), len(alt), neu))
+    stellen.sort()
+    for (a, n, _), (b, _, _) in zip(stellen, stellen[1:]):
+        if a + n > b:
+            return UNKLAR
+    for o, n, neu in reversed(stellen):
+        t = t[:o] + neu + t[o + n:]
+    return bom + t
+
+
 def claude(werkzeug, ti, st):
     key = st.datei(ti.get("file_path"))
     if werkzeug == "Write":
         st.neu[key] = text_feld(ti, "content")
         st.ganz.add(key)
+    elif werkzeug == "PiEdit":
+        edits = ti.get("edits")
+        if not isinstance(edits, list) or not edits or not all(isinstance(e, dict) for e in edits):
+            sperren("Feld edits fehlt oder ist keine Liste von Änderungen, deshalb ist die Änderung gesperrt.")
+        st.neu[key] = pi_ersetzen(st.orig[key], edits)
     else:
         edits = [ti] if werkzeug == "Edit" else ti.get("edits")
         if not isinstance(edits, list) or not edits or not all(isinstance(e, dict) for e in edits):

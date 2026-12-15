@@ -93,6 +93,10 @@ S="$SSTATE"
 exit 0
 FAKE
 chmod +x "$SBIN/codex"
+# Nur Python selbst in den PATH (unter Windows liegt es nicht in /usr/bin); nicht seinen ganzen
+# Ordner, sonst kämen codex, npx und Co. von dort mit (Homebrew).
+PYDIR="$WORK/py-bin"; mkdir -p "$PYDIR"
+for n in python3 python; do command -v "$n" >/dev/null 2>&1 && ln -sf "$(command -v "$n")" "$PYDIR/$n"; done
 # Die 27 Skills aus Matts plugin.json (Stand 1.3.2), unabhängig vom Skript aufgeschrieben.
 MATT="ask-matt diagnosing-bugs grill-with-docs triage improve-codebase-architecture setup-matt-pocock-skills tdd to-spec to-tickets wayfinder implement implement-spec prototype research domain-modeling codebase-design code-review pr retro wizard grill-me grilling handoff teach to-questionnaire wait-what writing-for-agents"
 skillkit() { # skillkit <name> <fertig|leer>: Kit mit Prüfskript, Skill-Kopien und Zustand der Attrappe
@@ -108,7 +112,7 @@ skillkit() { # skillkit <name> <fertig|leer>: Kit mit Prüfskript, Skill-Kopien 
 }
 skilllauf() { # skilllauf <name>: setzt OUT und RC, nur mit Attrappe codex und eigenem Home
   OUT="$(cd "$WORK/$1" && HOME="$WORK/$1-home" CODEX_HOME="$WORK/$1-home/.codex" SSTATE="$WORK/$1-state" \
-    PATH="$SBIN:/usr/bin:/bin" bash selbsttest.sh 2>&1)"; RC=$?
+    PATH="$SBIN:$PYDIR:/usr/bin:/bin" bash selbsttest.sh 2>&1)"; RC=$?
 }
 skillkit sk-leer leer; skilllauf sk-leer
 [ "$RC" = 0 ] && ok || bad "Skills fehlen: Selbsttest muss grün bleiben (Exitcode $RC)" "$OUT"

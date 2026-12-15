@@ -25,7 +25,8 @@ bad() { fail=$((fail + 1)); echo "FAIL: $1"; [ -n "${2:-}" ] && echo "      $2";
 PIN="4ae2317ddb22b046e26455e4f9c9b3aaaf62212d"
 # Soll-Listen, unabhängig vom Skript aufgeschrieben (Matt: plugin.json 1.3.2).
 MATT="ask-matt diagnosing-bugs grill-with-docs triage improve-codebase-architecture setup-matt-pocock-skills tdd to-spec to-tickets wayfinder implement implement-spec prototype research domain-modeling codebase-design code-review pr retro wizard grill-me grilling handoff teach to-questionnaire wait-what writing-for-agents"
-OMCORE="session-handoff reflect om-okf os-audit om-judge om-grill fable-mode"
+# om-core global für die Agenten; session-handoff und reflect kommen als Projektkopie (KOPIEN).
+OMCORE="om-okf os-audit om-judge om-grill fable-mode"
 
 # ---- Attrappen ----------------------------------------------------------------------------
 BIN="$WORK/bin"; mkdir -p "$BIN"
@@ -107,6 +108,9 @@ exit 0
 FAKE
 printf '#!/bin/sh\necho "pi $*" >> "$LOGFILE"\nexit 0\n' > "$BIN/pi"
 printf '#!/bin/sh\necho "opencode $*" >> "$LOGFILE"\nexit 0\n' > "$BIN/opencode"
+# node: nur für den Speicherort der skills-CLI (os.homedir()); FAKE_NODE_HOME spielt Windows nach,
+# wo Node USERPROFILE statt HOME nimmt.
+printf '#!/bin/sh\nprintf %%s "${FAKE_NODE_HOME:-$HOME}"\n' > "$BIN/node"
 # npx: protokolliert den Aufruf und legt jeden --skill unter $HOME/.agents/skills an, wie die
 # echte skills-CLI. FAKE_NPX_FAIL=alle|om lässt alle bzw. nur OM-Berlin-Aufrufe scheitern.
 cat > "$BIN/npx" <<'FAKE'
@@ -120,7 +124,8 @@ case "${FAKE_NPX_FAIL:-}" in
 esac
 prev=""
 for a; do
-  [ "$prev" = "--skill" ] && mkdir -p "$HOME/.agents/skills/$a" && echo x > "$HOME/.agents/skills/$a/SKILL.md"
+  # FAKE_NPX_SKIP: diesen Skill still auslassen (wie die echte CLI bei einem nicht gefundenen Skill).
+  [ "$prev" = "--skill" ] && [ "$a" != "${FAKE_NPX_SKIP:-}" ] && mkdir -p "$HOME/.agents/skills/$a" && echo x > "$HOME/.agents/skills/$a/SKILL.md"
   prev="$a"
 done
 exit 0
@@ -140,6 +145,10 @@ exit 0
 FAKE
 chmod +x "$BIN"/*
 
+# Ordner des gefundenen Python in jeden PATH (unter Windows liegt es nicht in /usr/bin).
+PYDIR="$WORK/py-bin"; mkdir -p "$PYDIR"   # nur Python, nicht sein ganzer Ordner (Homebrew: npx, codex)
+ln -sf "$(command -v "${PY_CMD%% *}")" "$PYDIR/${PY_CMD%% *}"
+
 # ---- Fallaufbau ---------------------------------------------------------------------------
 n=0
 neu() { # Frisches Projekt mit Skript, find-python und settings.json; Zustandsdateien leer
@@ -150,7 +159,7 @@ neu() { # Frisches Projekt mit Skript, find-python und settings.json; Zustandsda
   cp "$ROOT/.claude/settings.json" "$P/.claude/settings.json"
   : > "$S/claude-plugins.txt"; : > "$S/claude-mkt.txt"; : > "$S/codex-plugins.txt"; : > "$S/agy-plugins.txt"
   : > "$C/log"; : > "$C/log.cwd"; FAKE_ENV=""; AGDIR="$H/.agents/skills"
-  BASEPATH="$BIN:/usr/bin:/bin"
+  BASEPATH="$BIN:$PYDIR:/usr/bin:/bin"
 }
 claude_plugin() { echo "$1 ${2:-true} ${3:-user} ${4:-}" >> "$S/claude-plugins.txt"; }
 claude_mkt()    { echo "$1 $2 ${3:--}" >> "$S/claude-mkt.txt"; }
@@ -161,7 +170,7 @@ skill_an() { # $1 = Ordner, Rest = Skills
   for s in "$@"; do mkdir -p "$d/$s"; echo x > "$d/$s/SKILL.md"; done
 }
 # shellcheck disable=SC2086
-voll_agenten() { skill_an "$H/.agents/skills" $MATT $OMCORE; }
+voll_agenten() { skill_an "$H/.agents/skills" $MATT $OMCORE; skill_an "$P/.agents/skills" session-handoff reflect; }
 kopien() { # $1 = claude|agenten|beide
   local k
   for k in session-handoff reflect; do
@@ -170,7 +179,7 @@ kopien() { # $1 = claude|agenten|beide
   done
 }
 laufen() { # Argumente an om-skills.sh; setzt OUT und RC
-  OUT="$(cd "$P" && env HOME="$H" OM_AGENTS_SKILLS_DIR="$AGDIR" FAKE_STATE="$S" LOGFILE="$C/log" \
+  OUT="$(cd "$P" && env -u XDG_STATE_HOME HOME="$H" OM_AGENTS_SKILLS_DIR="$AGDIR" FAKE_STATE="$S" LOGFILE="$C/log" \
     PATH="${LAUFPATH:-$BASEPATH}" $FAKE_ENV bash .claude/scripts/om-skills.sh "$@" 2>&1)"; RC=$?
 }
 nurbin() { # $1 = Ordnername, Rest = Attrappen, die dort liegen sollen; setzt LAUFPATH
@@ -197,7 +206,7 @@ log_nicht() { if grep -qE -- "$2" "$C/log"; then bad "$1" "Log: $(tr '\n' '|' < 
 neu; voll_claude; voll_agenten
 laufen check --profil team
 rc_ist "1: Exit 0" 0
-if [ "$(zeilen '  da')" -eq 36 ]; then ok; else bad "1: 36 da-Zeilen (2 Claude, 27 Matt, 7 om-core)" "$OUT"; fi
+if [ "$(zeilen '  da')" -eq 36 ]; then ok; else bad "1: 36 da-Zeilen (2 Claude, 27 Matt, 5 om-core, 2 Projektkopien)" "$OUT"; fi
 erwarte "1: Zeile Claude Code mattpocock" "Claude Code  mattpocock-skills@mattpocock  da"
 erwarte "1: Zeile Claude Code om-core" "Claude Code  om-core@om-skills  da"
 erwarte "1: Agenten Matt" "Agenten  writing-for-agents  da"
@@ -219,10 +228,15 @@ laufen check --profil team --programm agenten
 erwarte "2a: om-core-Skill fehlt" "Agenten  om-judge  fehlt"
 erwarte "2a: Matt-Skill fehlt" "Agenten  tdd  fehlt"
 rc_ist "2a: Exit 1" 1
-neu; voll_agenten; rm -rf "$H/.agents/skills/reflect"; skill_an "$P/.agents/skills" reflect
+neu; voll_agenten; rm -rf "$H/.agents/skills/om-okf"; skill_an "$P/.agents/skills" om-okf
 laufen check --profil team --programm agenten
-erwarte "2b: om-core aus Projektkopie" "Agenten  reflect  da (Projektkopie)"
+erwarte "2b: om-core aus Projektkopie" "Agenten  om-okf  da (Projektkopie)"
+erwarte "2b: Team: reflect als Projektkopie" "Agenten  reflect (Projektkopie)  da"
 rc_ist "2b: Exit 0" 0
+neu; skill_an "$H/.agents/skills" $MATT $OMCORE
+laufen check --profil team --programm agenten
+erwarte "2b: Team ohne Projektkopie: fehlt" "Agenten  session-handoff (Projektkopie)  fehlt"
+rc_ist "2b: Team ohne Projektkopie Exit 1" 1
 neu; voll_agenten; rm -rf "$H/.agents/skills/tdd"; skill_an "$P/.agents/skills" tdd
 laufen check --profil team --programm agenten
 erwarte "2c: Matt-Skill zählt nur global" "Agenten  tdd  fehlt"
@@ -277,7 +291,7 @@ erwarte "4g: ohne agy kein Plugin-Check, Sonderort trotzdem" "Agenten  tdd  dopp
 nicht "4g: ohne agy keine Plugin-Zeile" "Antigravity-Plugin"
 
 # ---- 5. Installieren ----------------------------------------------------------------------
-neu
+neu; kopien agenten
 SETTINGS_VORHER="$(cksum < "$P/.claude/settings.json")"
 laufen install --profil team
 rc_ist "5: Exit 0 nach Installation" 0
@@ -332,8 +346,8 @@ erwarte "5d: Befehl zum Nachmachen" "Hinweis: von Hand: npx --yes skills@1.11.0 
 rc_ist "5d: Exit 1" 1
 neu; skill_an "$H/.agents/skills" $MATT; FAKE_ENV="FAKE_NPX_FAIL=om"
 laufen install --profil team --programm agenten
-erwarte "5e: om-core ohne Zugriff" "Agenten  reflect  fehlgeschlagen: skills-CLI scheiterte (Exit 1)"
-erwarte "5e: klare Meldung mit Befehl" "Hinweis: om-core braucht Lesezugriff auf OM-Berlin/OM-Skill-Library. Von Hand: npx --yes skills@1.11.0 add OM-Berlin/OM-Skill-Library -g -a codex -a pi -y --skill session-handoff"
+erwarte "5e: om-core ohne Zugriff" "Agenten  om-judge  fehlgeschlagen: skills-CLI scheiterte (Exit 1)"
+erwarte "5e: klare Meldung mit Befehl" "Hinweis: om-core braucht Lesezugriff auf OM-Berlin/OM-Skill-Library. Von Hand: npx --yes skills@1.11.0 add OM-Berlin/OM-Skill-Library -g -a codex -a pi -y --skill om-okf"
 erwarte "5e: Matt bleibt da" "Agenten  tdd  da"
 rc_ist "5e: Exit 1" 1
 neu; nurbin ohnenpx codex claude git
@@ -460,8 +474,8 @@ erwarte "11e: project ohne projectPath zählt nicht" "Claude Code  mattpocock-sk
 
 # ---- 12. Projektbezogene CLI-Aufrufe laufen im Projektordner ---------------------------------
 # Wie install.sh --project B aus Projekt A heraus: Aufruf über den Pfad, Arbeitsordner woanders.
-neu; mkdir -p "$C/anderes-projekt"
-OUT="$(cd "$C/anderes-projekt" && env HOME="$H" OM_AGENTS_SKILLS_DIR="$AGDIR" FAKE_STATE="$S" LOGFILE="$C/log" \
+neu; kopien agenten; mkdir -p "$C/anderes-projekt"
+OUT="$(cd "$C/anderes-projekt" && env -u XDG_STATE_HOME HOME="$H" OM_AGENTS_SKILLS_DIR="$AGDIR" FAKE_STATE="$S" LOGFILE="$C/log" \
   PATH="$BASEPATH" bash "$P/.claude/scripts/om-skills.sh" install --profil team 2>&1)"; RC=$?
 rc_ist "12: Exit 0" 0
 PREAL="$(cd "$P" && pwd -P)"
@@ -548,7 +562,7 @@ nicht "15h: ohne codex und agy keine Plugin-Prüfung" "Plugin)"
 rc_ist "15h: Exit 0" 0
 
 # ---- 16. Prüfort über OM_AGENTS_SKILLS_DIR ------------------------------------------------------
-neu; AGDIR="$C/anderswo/skills"; skill_an "$AGDIR" $MATT $OMCORE
+neu; AGDIR="$C/anderswo/skills"; skill_an "$AGDIR" $MATT $OMCORE; kopien agenten
 laufen check --profil team --programm agenten
 rc_ist "16a: anderer Prüfort, Exit 0" 0
 erwarte "16a: Kopf nennt den Prüfort" "lesen $C/anderswo/skills"

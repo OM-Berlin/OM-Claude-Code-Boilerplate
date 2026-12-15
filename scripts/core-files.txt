@@ -1,0 +1,67 @@
+# Kern-Dateien: müssen im öffentlichen Startpaket (OM-Berlin/OM-Claude-Code-Boilerplate)
+# byte-gleich sein. Quelle ist immer diese Vorlage; übertragen mit
+#   bash scripts/sync-core.sh <pfad-zum-startpaket>          (kopieren)
+#   bash scripts/sync-core.sh --check <pfad-zum-startpaket>  (nur prüfen)
+# Eine Zeile je Datei, Pfad relativ zur Wurzel. Was absichtlich verschieden ist
+# (Firmenschicht, Lehrgangsmaterial), steht hier einfach nicht drin.
+
+# Regelzeiger und Repo-Einstellungen
+AGENTS.md
+.gitattributes
+
+# Hooks
+.claude/hooks/antigravity-adapter.sh
+.claude/hooks/block-dangerous-commands.sh
+.claude/hooks/find-python.sh
+.claude/hooks/format-after-edit.sh
+.claude/hooks/handoff-briefing-gate.sh
+.claude/hooks/handoff-offer-guard.sh
+.claude/hooks/list-recent-handoffs.sh
+.claude/hooks/protect-logs.sh
+.claude/hooks/protect-logs.py
+.claude/hooks/session-flush.sh
+.claude/hooks/session-flush.py
+.claude/hooks/session-flush-prompt.md
+.claude/hooks/skills-auffrischen.sh
+
+# Skripte: Skill-Prüfung (check/install/update für alle fünf Programme) und wiki-lint
+.claude/scripts/om-skills.sh
+.claude/scripts/om-skills.py
+.claude/scripts/wiki-lint.py
+
+# Tests der Hooks und des Wikis, samt Testlauf und CLAUDE.md-Wächter
+# (Wurzel-Budget des Wächters: optional claude-md-budget.txt, sonst 4000; nicht im Kern)
+.claude/hooks/tests/run-all.sh
+.claude/hooks/tests/test-claude-md-guard.sh
+.claude/hooks/tests/test-run-all.sh
+.claude/hooks/tests/test-block-dangerous-commands.sh
+.claude/hooks/tests/test-format-after-edit.sh
+.claude/hooks/tests/test-handoff-hooks.sh
+.claude/hooks/tests/test-harness-hooks.sh
+.claude/hooks/tests/test-om-skills.sh
+.claude/hooks/tests/test-om-skills-schutz.sh
+.claude/hooks/tests/test-protect-logs.sh
+.claude/hooks/tests/test-session-flush.sh
+.claude/hooks/tests/test-skills-auffrischen.sh
+.claude/hooks/tests/test-wiki-lint.sh
+.claude/hooks/tests/fixtures/protect-logs/claude-edit.json
+.claude/hooks/tests/fixtures/protect-logs/claude-write.json
+.claude/hooks/tests/test-python-fallback.sh
+.claude/hooks/tests/test-repo-hygiene.sh
+.claude/hooks/tests/test-wiki-okf.sh
+
+# Andere Programme: Codex, Antigravity, Pi, OpenCode
+.codex/hooks.json
+.agents/hooks.json
+.pi/extensions/schutz-hooks.ts
+.opencode/plugins/schutz-hooks.js
+
+# Skill session-handoff für Codex, Antigravity und Pi: Spiegel der Plugin-Quelle
+# (OM-Skill-Library, ops/session-handoff/SKILL.md). Eine Quelle, überall gleich; im
+# Startpaket liegt dieselbe Datei zusätzlich unter .claude/skills/ (run-all.sh prüft die Gleichheit).
+.agents/skills/session-handoff/SKILL.md
+
+# Skill reflect (Tageslog ins Wiki heben), gleiche Regel wie bei session-handoff: Spiegel der
+# Plugin-Quelle (OM-Skill-Library, ops/reflect/SKILL.md); im Startpaket liegt dieselbe Datei
+# zusätzlich unter .claude/skills/ (run-all.sh prüft die Gleichheit).
+.agents/skills/reflect/SKILL.md

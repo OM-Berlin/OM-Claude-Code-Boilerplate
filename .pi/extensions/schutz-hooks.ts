@@ -10,21 +10,32 @@
 //   read { path }                           -> Read { file_path }
 //   grep { path, glob }                     -> Grep { path, glob }
 //   write { path, content }                 -> Write { file_path, content }
-//   edit  { path, edits: [{ oldText, newText }] } -> MultiEdit { file_path, edits: [{ old_string, new_string }] }
+//   edit  { path, edits: [{ oldText, newText }] } -> PiEdit { file_path, edits: [{ old_string, new_string }] }
 //   Ältere Formen von edit (edits als JSON-Text, ein einzelnes Objekt, oldText und newText
 //   oben) werden wie bei Pi selbst in die Liste übernommen.
+//   PiEdit statt MultiEdit: Pi sucht alle Ersetzungen im ursprünglichen Inhalt und setzt sie an
+//   ihren ursprünglichen Stellen ein (edit-diff.js in Pi 1.10.0); MultiEdit rechnet nacheinander.
+//   protect-logs.py rechnet PiEdit wie Pi und sperrt, was es nicht genau so nachrechnen kann.
+//
+// Pfade: Pi normalisiert jeden Pfad vor dem Zugriff (führendes @ weg, Unicode-Leerzeichen,
+// ~, file://, unter Windows /c/... aus Git Bash). Die Erweiterung macht genau dasselbe
+// (piNormalize und piResolve unten, Abschrift von utils/paths.js und core/tools/path-utils.js
+// aus Pi 1.10.0) und gibt dem Hook den absoluten Pfad, den Pi danach anfasst.
 //
 // Pi lädt die Datei nur, wenn Sie dem Ordner vertrauen (Frage beim Start oder /trust).
-// Grenzen: Befehle, Pfade und Muster über 32 KB sperrt sie ohne Prüfung. Endet der Hook nicht
-// (Zeitlimit 10 Sekunden) oder startet er nicht, sperrt sie ebenfalls.
+// Grenzen: Befehle, Pfade und Muster über 32 KB sperrt sie ohne Prüfung. Nur Exitcode 0 des
+// Hooks gibt frei, 2 sperrt mit seiner Meldung, jeder andere Ausgang (anderer Exitcode,
+// Zeitlimit 10 Sekunden, Signal, Startfehler, fehlende Hook-Datei) sperrt mit "konnte nicht prüfen".
 // Sie braucht keine Pakete, nur Node und bash. Unter Windows sucht sie Git Bash an den
 // üblichen Orten (Program Files, Benutzerordner, neben git) und nimmt nie das bash von
-// WSL. Fehlt bash oder der Hook, lässt sie alles durch und meldet das einmal auf stderr:
+// WSL. Fehlt bash oder das ganze Hook-Verzeichnis, lässt sie alles durch und meldet das (bash) einmal auf stderr:
 // Sie ist eine Bremse, keine Sicherheitsgrenze. Unter Windows nur mit Attrappen geprüft.
 // Tests: bash .claude/hooks/tests/test-harness-hooks.sh
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { dirname, join, resolve, win32 } from "node:path";
+import { accessSync, constants, existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, resolve, win32 } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const HOOK = join(".claude", "hooks", "block-dangerous-commands.sh");
 const LOG_HOOK = join(".claude", "hooks", "protect-logs.sh");
@@ -84,25 +95,80 @@ export function makeBashResolver(find: () => string | undefined = findBash, log:
 
 const resolveBash = makeBashResolver();
 
-// Pi-Werkzeug -> [Werkzeug bei Claude Code, Feld bei Pi, Feld bei Claude Code]
-const TOOLS: Record<string, [string, string, string]> = {
-  bash: ["Bash", "command", "command"],
-  powershell: ["Bash", "command", "command"],
-  read: ["Read", "path", "file_path"],
-};
+// --- Pfade wie Pi 1.10.0 (utils/paths.js: normalizePath, resolvePath, normalizeWindowsShellPath;
+// core/tools/path-utils.js: resolveToCwd, resolveReadPath). Bei einem neuen Pi-Release vergleichen.
+const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
-export function claudePayload(toolName: string, input: Record<string, unknown>): string | undefined {
+export function normalizeWindowsShellPath(filePath: string): string {
+  if (!filePath.startsWith("/") || filePath.startsWith("//") || filePath.includes("\\")) return filePath;
+  const match = filePath.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i);
+  if (!match) return filePath;
+  const suffix = match[2]?.replaceAll("/", "\\");
+  return `${match[1].toUpperCase()}:\\${suffix ?? ""}`;
+}
+
+type PathOpts = { normalizeUnicodeSpaces?: boolean; stripAtPrefix?: boolean; platform?: string; home?: string };
+
+export function piNormalize(input: string, o: PathOpts = {}): string {
+  const platform = o.platform ?? process.platform;
+  let n = input;
+  if (o.normalizeUnicodeSpaces) n = n.replace(UNICODE_SPACES, " ");
+  if (o.stripAtPrefix && n.startsWith("@")) n = n.slice(1);
+  if (platform === "win32") n = normalizeWindowsShellPath(n);
+  const home = o.home ?? homedir();
+  if (n === "~") return home;
+  if (n.startsWith("~/") || (platform === "win32" && n.startsWith("~\\"))) return join(home, n.slice(2));
+  if (/^file:\/\//.test(n)) return fileURLToPath(n);
+  return n;
+}
+
+// resolveToCwd(path, cwd) aus Pi: so wird jeder Pfad von write, edit, grep aufgelöst.
+export function piResolve(input: string, cwd: string): string {
+  const n = piNormalize(input, { normalizeUnicodeSpaces: true, stripAtPrefix: true });
+  const base = piNormalize(cwd);
+  return isAbsolute(n) ? resolve(n) : resolve(base, n);
+}
+
+function fileExists(p: string): boolean {
+  try {
+    accessSync(p, constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// resolveReadPath(path, cwd) aus Pi: read probiert zusätzlich Schreibweisen von macOS.
+export function piReadPath(input: string, cwd: string, exists: (p: string) => boolean = fileExists): string {
+  const resolved = piResolve(input, cwd);
+  if (exists(resolved)) return resolved;
+  const amPm = resolved.replace(/ (AM|PM)\./gi, "\u202F$1.");
+  if (amPm !== resolved && exists(amPm)) return amPm;
+  const nfd = resolved.normalize("NFD");
+  if (nfd !== resolved && exists(nfd)) return nfd;
+  const curly = resolved.replace(/'/g, "\u2019");
+  if (curly !== resolved && exists(curly)) return curly;
+  const nfdCurly = nfd.replace(/'/g, "\u2019");
+  if (nfdCurly !== resolved && exists(nfdCurly)) return nfdCurly;
+  return resolved;
+}
+
+export function claudePayload(toolName: string, input: Record<string, unknown>, cwd: string = process.cwd()): string | undefined {
+  if (!input) return undefined;
   if (toolName === "grep") {
     // Pfad und Dateimuster (glob) prüft der Hook beide, etwa glob ".env*".
     const toolInput: Record<string, string> = {};
-    if (input && typeof input.path === "string") toolInput.path = input.path;
-    if (input && typeof input.glob === "string") toolInput.glob = input.glob;
+    if (typeof input.path === "string") toolInput.path = piResolve(input.path, cwd);
+    if (typeof input.glob === "string") toolInput.glob = input.glob;
     return Object.keys(toolInput).length ? JSON.stringify({ tool_name: "Grep", tool_input: toolInput }) : undefined;
   }
-  const tool = TOOLS[toolName];
-  const value = tool && input ? input[tool[1]] : undefined;
-  if (typeof value !== "string") return undefined;
-  return JSON.stringify({ tool_name: tool[0], tool_input: { [tool[2]]: value } });
+  if (toolName === "bash" || toolName === "powershell") {
+    return typeof input.command === "string" ? JSON.stringify({ tool_name: "Bash", tool_input: { command: input.command } }) : undefined;
+  }
+  if (toolName === "read" && typeof input.path === "string") {
+    return JSON.stringify({ tool_name: "Read", tool_input: { file_path: piReadPath(input.path, cwd) } });
+  }
+  return undefined;
 }
 
 // Die Änderungen eines edit-Aufrufs als Liste für MultiEdit.
@@ -124,13 +190,15 @@ function piEdits(input: Record<string, unknown>): unknown[] {
 // Welcher Hook prüft den Aufruf, und mit welchem JSON (wie bei Claude Code)? Sonst undefined.
 export function hookCall(toolName: string, input: Record<string, unknown>, cwd: string): { hook: string; payload: string } | undefined {
   if ((toolName === "write" || toolName === "edit") && input && typeof input.path === "string") {
+    // Absoluter Pfad genau wie Pi ihn auflöst (H1: @, ~, file://, /c/... dürfen nichts umgehen).
+    const file_path = piResolve(input.path, cwd);
     const toolInput = toolName === "write"
-      ? { file_path: input.path, content: input.content }
-      : { file_path: input.path, edits: piEdits(input) };
-    const tool_name = toolName === "write" ? "Write" : "MultiEdit";
+      ? { file_path, content: input.content }
+      : { file_path, edits: piEdits(input) };
+    const tool_name = toolName === "write" ? "Write" : "PiEdit";
     return { hook: LOG_HOOK, payload: JSON.stringify({ tool_name, cwd: resolve(cwd), tool_input: toolInput }) };
   }
-  const payload = claudePayload(toolName, input);
+  const payload = claudePayload(toolName, input, cwd);
   return payload ? { hook: HOOK, payload } : undefined;
 }
 
@@ -151,7 +219,13 @@ type Deps = { bash?: () => string | undefined; spawn?: typeof spawnSync };
 
 // Gibt den Grund zurück, wenn der Hook sperrt, sonst undefined.
 export function check(cwd: string, toolName: string, input: Record<string, unknown>, deps: Deps = {}): string | undefined {
-  const call = hookCall(toolName, input, cwd);
+  let call: { hook: string; payload: string } | undefined;
+  try {
+    call = hookCall(toolName, input, cwd);
+  } catch (e) {
+    // Etwa eine kaputte file://-Adresse: Pi selbst scheitert daran auch, sicher ist sperren.
+    return `Gesperrt von der Erweiterung schutz-hooks: Der Pfad lässt sich nicht lesen (${e instanceof Error ? e.message : String(e)}).`;
+  }
   const root = call ? findRoot(cwd) : undefined;
   if (!call || !root) return undefined;
   const name = call.hook.split(/[\\/]/).pop();
@@ -173,8 +247,10 @@ export function check(cwd: string, toolName: string, input: Record<string, unkno
     const why = run.error ? run.error.message : `Signal ${run.signal ?? "unbekannt"}`;
     return `Gesperrt von der Erweiterung schutz-hooks: Der Hook ${name} lief nicht zu Ende (${why}), deshalb ist der Aufruf gesperrt.`;
   }
-  if (run.status !== BLOCKED_EXIT) return undefined;
-  return (run.stderr || "").trim() || `Gesperrt vom Hook ${name}`;
+  if (run.status === 0) return undefined;
+  if (run.status === BLOCKED_EXIT) return (run.stderr || "").trim() || `Gesperrt vom Hook ${name}`;
+  // Jeder andere Exitcode (1, 127 für eine fehlende Hook-Datei, ...): nicht geprüft, also sperren.
+  return `Gesperrt von der Erweiterung schutz-hooks: Der Hook ${name} konnte den Aufruf nicht prüfen (Exitcode ${run.status}), deshalb ist der Aufruf gesperrt.`;
 }
 
 // Liste der offenen Übergaben (leer: keine oder der Hook fehlt).

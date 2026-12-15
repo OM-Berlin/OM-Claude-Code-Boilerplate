@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PreToolUse-Hook "Log-Schutz": Logs lassen sich nur ergänzen, Quellen unter raw/ bleiben,
-# wie sie sind. Gilt für Claude Code (Write, Edit, MultiEdit) und Codex (apply_patch).
+# wie sie sind. Gilt für Claude Code (Write, Edit, MultiEdit), Codex (apply_patch) und Pi (PiEdit).
 #
 #   - decisions/log.md und brainstorms/tageslog/*.md: nur anhängen. Der alte Inhalt bleibt
 #     Zeile für Zeile samt Zeilenende vorn stehen; die letzte Zeile lässt sich nicht verlängern.
@@ -26,7 +26,8 @@
 # Datei den neuen Inhalt (Write: content; Edit: old_string durch new_string, mit replace_all
 # alle Vorkommen; MultiEdit: tool_input.file_path plus edits, eine Liste aus old_string,
 # new_string und optional replace_all, der Reihe nach, gilt als Kompatibilität für ältere
-# Claude-Code-Versionen; apply_patch: der ganze Patch mit allen Abschnitten und Move to,
+# Claude-Code-Versionen; PiEdit: wie MultiEdit, aber jede Ersetzung im ursprünglichen Inhalt
+# wie edit in Pi, nur eindeutige wörtliche Treffer, sonst bei geschützten Dateien gesperrt; apply_patch: der ganze Patch mit allen Abschnitten und Move to,
 # Fundstellen wie bei Codex) und vergleicht ihn mit dem Inhalt auf der Platte. Pfade werden
 # relativ zum cwd der Eingabe aufgelöst, Symlinks und .. per realpath; geprüft wird der Pfad
 # wie angegeben und aufgelöst. Die Schutzklasse hängt an der Dateiidentität (Gerät, Inode):
@@ -96,7 +97,7 @@ re='"tool_name"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
 tool=""
 [[ $payload =~ $re ]] && tool="${BASH_REMATCH[1]}"
 case "$tool" in
-  "" | Write | Edit | MultiEdit | apply_patch)
+  "" | Write | Edit | MultiEdit | PiEdit | apply_patch)
     sperren 'Log-Schutz: Python 3 fehlt, deshalb sind Dateiänderungen gesperrt. Python 3 installieren oder in .om/config.json "logSchutz": "aus" eintragen.' ;;
 esac
 exit 0

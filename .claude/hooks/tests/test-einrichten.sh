@@ -143,7 +143,13 @@ for a in "$@"; do
 done
 exit 0
 FAKE
-chmod +x "$SBIN/codex" "$SBIN/npx"
+# node: nur für den Speicherort der skills-CLI (os.homedir()), hier das Wegwerf-HOME.
+printf '#!/bin/sh\nprintf %%s "$HOME"\n' > "$SBIN/node"
+chmod +x "$SBIN/codex" "$SBIN/npx" "$SBIN/node"
+# Nur Python selbst in den PATH (unter Windows liegt es nicht in /usr/bin); nicht seinen ganzen
+# Ordner, sonst kämen codex, npx und Co. von dort mit (Homebrew).
+PYDIR="$WORK/py-bin"; mkdir -p "$PYDIR"
+for n in python3 python; do command -v "$n" >/dev/null 2>&1 && ln -sf "$(command -v "$n")" "$PYDIR/$n"; done
 skills_lauf() { # skills_lauf <name> <mit codex: 1|0> <Antwort-Datei oder "-"> [Zustand: leer|fertig]
   local d="$WORK/sk-$1" bin="$WORK/sk-$1-bin" s
   mkdir -p "$d" "$bin"
@@ -151,7 +157,7 @@ skills_lauf() { # skills_lauf <name> <mit codex: 1|0> <Antwort-Datei oder "-"> [
   cp -R "$ROOT/.claude" "$d/.claude"; mkdir -p "$d/.agents"; cp -R "$ROOT/.agents/skills" "$d/.agents/skills"
   rm -rf "$d/.claude/hooks/tests"
   : > "$WORK/sk-$1.log"
-  cp "$SBIN/npx" "$bin/npx"
+  cp "$SBIN/npx" "$SBIN/node" "$bin/"
   [ "$2" = 1 ] && cp "$SBIN/codex" "$bin/codex"
   rm -rf "$HOME/.agents"
   if [ "${4:-leer}" = fertig ]; then
@@ -159,7 +165,7 @@ skills_lauf() { # skills_lauf <name> <mit codex: 1|0> <Antwort-Datei oder "-"> [
   fi
   local tty="$WORK/kein-terminal"
   [ "$3" = "-" ] || { printf '%s\n' "$3" > "$WORK/sk-$1.antwort"; tty="$WORK/sk-$1.antwort"; }
-  (cd "$d" && PATH="$bin:/usr/bin:/bin" SLOG="$WORK/sk-$1.log" EINRICHTEN_TTY="$tty" \
+  (cd "$d" && PATH="$bin:$PYDIR:/usr/bin:/bin" SLOG="$WORK/sk-$1.log" EINRICHTEN_TTY="$tty" \
     bash einrichten.sh >"$WORK/sk-$1.out" 2>&1)
   SK_RC=$?
 }
@@ -212,6 +218,12 @@ grep -q "om-skills.sh" "$ROOT/einrichten.ps1" && grep -q "\[6/6\]" "$ROOT/einric
   && ok || bad "einrichten.ps1 braucht Schritt 6 (Skill-Prüfung über Git Bash)"
 grep -q "install --profil kunde --programm agenten" "$ROOT/einrichten.ps1" && ok || bad "einrichten.ps1 nennt den Installationsbefehl für den gemeinsamen Ordner nicht"
 grep -q "plugin add" "$ROOT/einrichten.ps1" && bad "einrichten.ps1 bietet noch codex plugin add an" || ok
+# Mit PowerShell (pwsh) zusätzlich: einrichten.ps1 ist syntaktisch gültig. Ausgeführt wird der
+# Windows-Zweig hier nicht (Auswertung von $skillsOut, Rückfrage, Nachprüfung bleiben ungetestet).
+if command -v pwsh >/dev/null 2>&1; then
+  perr="$(PS1_DATEI="$ROOT/einrichten.ps1" pwsh -NoProfile -NonInteractive -Command '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($env:PS1_DATEI, [ref]$null, [ref]$e); $e | ForEach-Object { $_.Message }' 2>&1)"
+  [ -z "$perr" ] && ok || bad "einrichten.ps1 hat Syntaxfehler" "$perr"
+fi
 
 echo "$pass ok, $fail fehlgeschlagen"
 [ "$fail" -eq 0 ]
