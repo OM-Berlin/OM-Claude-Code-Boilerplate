@@ -33,6 +33,7 @@ AGENTS.md
 # (Wurzel-Budget des Wächters: optional claude-md-budget.txt, sonst 4000; nicht im Kern)
 .claude/hooks/tests/run-all.sh
 .claude/hooks/tests/test-claude-md-guard.sh
+.claude/hooks/tests/test-prompt-ballast.sh
 .claude/hooks/tests/test-run-all.sh
 .claude/hooks/tests/test-block-dangerous-commands.sh
 .claude/hooks/tests/test-format-after-edit.sh

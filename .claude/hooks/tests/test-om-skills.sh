@@ -22,7 +22,6 @@ pass=0; fail=0
 ok()  { pass=$((pass + 1)); }
 bad() { fail=$((fail + 1)); echo "FAIL: $1"; [ -n "${2:-}" ] && echo "      $2"; }
 
-PIN="4ae2317ddb22b046e26455e4f9c9b3aaaf62212d"
 # Soll-Listen, unabhängig vom Skript aufgeschrieben (Matt: plugin.json 1.3.2).
 MATT="ask-matt diagnosing-bugs grill-with-docs triage improve-codebase-architecture setup-matt-pocock-skills tdd to-spec to-tickets wayfinder implement implement-spec prototype research domain-modeling codebase-design code-review pr retro wizard grill-me grilling handoff teach to-questionnaire wait-what writing-for-agents"
 # om-core global für die Agenten; session-handoff und reflect kommen als Projektkopie (KOPIEN).
@@ -164,7 +163,7 @@ neu() { # Frisches Projekt mit Skript, find-python und settings.json; Zustandsda
 claude_plugin() { echo "$1 ${2:-true} ${3:-user} ${4:-}" >> "$S/claude-plugins.txt"; }
 claude_mkt()    { echo "$1 $2 ${3:--}" >> "$S/claude-mkt.txt"; }
 voll_claude() { claude_plugin mattpocock-skills@mattpocock; claude_plugin om-core@om-skills
-  claude_mkt mattpocock mattpocock/skills "$PIN"; claude_mkt om-skills OM-Berlin/OM-Skill-Library; }
+  claude_mkt mattpocock mattpocock/skills; claude_mkt om-skills OM-Berlin/OM-Skill-Library; }
 skill_an() { # $1 = Ordner, Rest = Skills
   local d="$1" s; shift
   for s in "$@"; do mkdir -p "$d/$s"; echo x > "$d/$s/SKILL.md"; done
@@ -251,7 +250,7 @@ erwarte "2e: Kunde prüft Projektkopie" "Agenten  reflect (Projektkopie)  da"
 
 # ---- 3. enabled false ---------------------------------------------------------------------
 neu; claude_plugin mattpocock-skills@mattpocock false; claude_plugin om-core@om-skills true
-claude_mkt mattpocock mattpocock/skills "$PIN"; claude_mkt om-skills OM-Berlin/OM-Skill-Library
+claude_mkt mattpocock mattpocock/skills; claude_mkt om-skills OM-Berlin/OM-Skill-Library
 voll_agenten
 laufen check --profil team
 erwarte "3: deaktiviertes Plugin fehlt" "Claude Code  mattpocock-skills@mattpocock  fehlt"
@@ -307,7 +306,7 @@ if [ "$npxlog" = "$erw_matt
 $erw_om" ]; then ok; else bad "5: genau zwei skills-Aufrufe (Matt ohne Pin, dann om-core)" "Ist:
 $npxlog"; fi
 claudelog="$(grep '^claude ' "$C/log" | grep -E 'marketplace add|plugin install')"
-erwartet="claude plugin marketplace add mattpocock/skills#$PIN --scope local
+erwartet="claude plugin marketplace add mattpocock/skills --scope local
 claude plugin marketplace add OM-Berlin/OM-Skill-Library --scope local
 claude plugin install mattpocock-skills@mattpocock --scope local
 claude plugin install om-core@om-skills --scope local"
@@ -410,22 +409,27 @@ nicht "8f: Alias codex prüft nicht Claude" "Claude Code  "
 A="$OUT"; laufen check --profil team --programm agenten
 if [ "$A" = "$OUT" ]; then ok; else bad "8f: codex und agenten geben dasselbe aus"; fi
 
-# ---- 9. Claude: Quelle und Pin -------------------------------------------------------------
+# ---- 9. Claude: Quelle, kein Pin (decisions/log.md 2026-12-15) ----------------------------
 neu; claude_plugin mattpocock-skills@mattpocock; claude_plugin om-core@om-skills
 claude_mkt mattpocock mattpocock/skills; claude_mkt om-skills OM-Berlin/OM-Skill-Library
 laufen check --profil team --programm claude
-erwarte "9a: Claude ohne Pin weicht ab" "Claude Code  mattpocock-skills@mattpocock  fehlt (Quelle weicht ab: mattpocock/skills, ohne Ref)"
-erwarte "9a: om-core ohne Pin ist ok" "Claude Code  om-core@om-skills  da"
-rc_ist "9a: Exit 1" 1
+erwarte "9a: mattpocock ohne Ref ist da" "Claude Code  mattpocock-skills@mattpocock  da"
+erwarte "9a: om-core ohne Ref ist da" "Claude Code  om-core@om-skills  da"
+rc_ist "9a: Exit 0" 0
 neu; claude_plugin mattpocock-skills@mattpocock; claude_plugin om-core@om-skills
 claude_mkt mattpocock mattpocock/skills deadbeef; claude_mkt om-skills OM-Berlin/OM-Skill-Library
 laufen check --profil team --programm claude
-erwarte "9b: falsche Ref" "fehlt (Quelle weicht ab: mattpocock/skills, Ref deadbeef)"
+erwarte "9b: alte Ref stört check nicht" "Claude Code  mattpocock-skills@mattpocock  da"
 neu; claude_plugin mattpocock-skills@mattpocock; claude_plugin om-core@om-skills
-claude_mkt mattpocock fremd/skills "$PIN"; claude_mkt om-skills OM-Berlin/OM-Skill-Library
+claude_mkt mattpocock fremd/skills; claude_mkt om-skills OM-Berlin/OM-Skill-Library
 laufen check --profil team --programm claude
 erwarte "9c: fremde Quelle" "fehlt (Quelle weicht ab: fremd/skills"
 neu; claude_plugin om-core@om-skills; claude_mkt mattpocock mattpocock/skills; claude_mkt om-skills OM-Berlin/OM-Skill-Library
+laufen install --profil team --programm claude
+rc_ist "9h: Marketplace ohne Ref vorhanden, install Exit 0" 0
+erwarte "9h: Plugin installiert" "Claude Code  mattpocock-skills@mattpocock  installiert"
+log_nicht "9h: kein neues marketplace add" 'marketplace add'
+neu; claude_plugin om-core@om-skills; claude_mkt mattpocock fremd/skills; claude_mkt om-skills OM-Berlin/OM-Skill-Library
 laufen install --profil team --programm claude
 erwarte "9g: install meldet Abweichung" "Claude Code  mattpocock-skills@mattpocock  fehlgeschlagen: Marketplace mattpocock weicht ab"
 log_nicht "9g: install entfernt nichts und installiert nicht auf abweichender Quelle" 'marketplace (remove|rm)|plugin install mattpocock'
@@ -439,7 +443,7 @@ rc_ist "10: Exit 1" 1
 
 # ---- 11. Geltungsbereich der Claude-Einträge ----------------------------------------------
 # scope project/local zählt nur, wenn projectPath dieses Projekt ist (realpath-Vergleich); user immer.
-claude_mkt_voll() { claude_mkt mattpocock mattpocock/skills "$PIN"; claude_mkt om-skills OM-Berlin/OM-Skill-Library; }
+claude_mkt_voll() { claude_mkt mattpocock mattpocock/skills; claude_mkt om-skills OM-Berlin/OM-Skill-Library; }
 neu; claude_mkt_voll
 claude_plugin mattpocock-skills@mattpocock true project "$C/anderes-projekt"
 claude_plugin om-core@om-skills true local "$C/anderes-projekt"
@@ -486,7 +490,7 @@ else bad "12: jeder claude- und npx-Aufruf läuft im Projektordner" "$(cat "$C/l
 
 # ---- 13. Marketplace fehlt, Plugin aktiv: nicht "da" ------------------------------------------
 neu; claude_plugin mattpocock-skills@mattpocock; claude_plugin om-core@om-skills
-claude_mkt mattpocock mattpocock/skills "$PIN"
+claude_mkt mattpocock mattpocock/skills
 laufen check --profil team --programm claude
 erwarte "13a: Claude om-core ohne Marketplace" "Claude Code  om-core@om-skills  fehlt (Quelle unbekannt)"
 erwarte "13a: mattpocock bleibt da" "Claude Code  mattpocock-skills@mattpocock  da"

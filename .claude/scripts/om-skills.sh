@@ -9,13 +9,13 @@
 # WHY: Die Vorlage verspricht Basis-Skills in jedem Programm, prüfte aber nie, ob sie
 # ankommen. Dieses Skript meldet je Programm und Skill "da" oder "fehlt" und installiert
 # auf Wunsch, was fehlt. Es gibt genau zwei Wege, damit kein Skill doppelt erscheint:
-#   claude  : Claude Code bekommt die Skills als Plugins (mattpocock-skills@mattpocock, gepinnt,
-#             und om-core@om-skills), deklariert in .claude/settings.json.
+#   claude  : Claude Code bekommt die Skills als Plugins (mattpocock-skills@mattpocock
+#             und om-core@om-skills, beide ohne Pin), deklariert in .claude/settings.json.
 #   agenten : Codex, Antigravity, Pi und OpenCode lesen alle den gemeinsamen Ort ~/.agents/skills/.
 #             Dort liegt genau eine Kopie je Skill, installiert über die skills-CLI
 #             (npx skills@<SKILLS_CLI_VERSION> add ... -g), Update mit npx skills@... update -g.
 #             Die CLI ist gepinnt (SKILLS_CLI), die Skills nicht: Ein Pin (ref in der Lock-Datei)
-#             ließe update gepinnte Skills für immer stehen. MATT_PIN gilt nur für das Claude-Plugin.
+#             ließe update gepinnte Skills für immer stehen. Auch das Claude-Plugin ist ungepinnt.
 #             Der alte Wert "codex" ist ein Alias für agenten.
 #
 # Profil (die erste Ausgabezeile nennt es und die Quelle):
@@ -36,7 +36,7 @@
 #
 # Ausgabe je Zeile: "<Programm>  <Skill>  <Zustand>" (zwei Leerzeichen). Zustand: da,
 # da (Projektkopie), fehlt, fehlt (Quelle weicht ab: ...), fehlt (Quelle unbekannt: Plugin aktiv,
-# Marketplace fehlt), fehlt (Pin nicht prüfbar), übersprungen (Programm fehlt), doppelt (...);
+# Marketplace fehlt), übersprungen (Programm fehlt), doppelt (...);
 # bei install zusätzlich installiert oder fehlgeschlagen: <Grund>.
 # "doppelt" heißt: dieselben Skills kommen für die Agenten noch über einen zweiten Weg
 # (Codex-Plugin, Antigravity-Plugin oder eine zweite echte Kopie in ~/.agents/skills, .agents/skills,
@@ -63,8 +63,9 @@
 #   "da" heißt: ein Eintrag mit dieser id und enabled=true; scope user zählt immer, scope
 #   project und local nur, wenn projectPath (realpath) dieses Projekt ist.
 # - claude plugin marketplace list --json: Liste mit name, source, repo, und ref NUR wenn gepinnt.
-# - claude plugin marketplace add "<owner/repo>#<ref>" --scope local setzt die Ref (list: Feld ref;
-#   ohne Ref weicht er vom Soll ab). --scope local schreibt nach .claude/settings.local.json, nie
+# - claude plugin marketplace add "<owner/repo>" --scope local legt einen Marketplace ohne Ref an
+#   ("<owner/repo>#<ref>" würde pinnen; beide Marketplaces sind ungepinnt, eine vorhandene Ref
+#   prüft check nicht). --scope local schreibt nach .claude/settings.local.json, nie
 #   nach settings.json. Bekannte, aber abweichende Marketplaces fasst install nicht an.
 # CLI-Fakten Agenten (am 15.12.2026 belegt: skills 1.11.0, codex-CLI 0.177.4, agy 1.5.31):
 # - npx skills@<version> add <owner/repo> -g -a codex -a pi -y --skill a --skill b kopiert die genannten
@@ -89,8 +90,8 @@ HERE="${BASH_SOURCE[0]%/*}"
 [ "$HERE" = "${BASH_SOURCE[0]}" ] && HERE="."
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 
-# Marketplaces (Konstanten). Pin für mattpocock gleich wie in .claude/settings.json.
-MATT_NAME="mattpocock"; MATT_REPO="mattpocock/skills"; MATT_PIN="4ae2317ddb22b046e26455e4f9c9b3aaaf62212d"
+# Marketplaces (Konstanten), beide ohne Pin wie in .claude/settings.json (decisions/log.md).
+MATT_NAME="mattpocock"; MATT_REPO="mattpocock/skills"
 OM_NAME="om-skills";    OM_REPO="OM-Berlin/OM-Skill-Library"
 OM_URL="https://github.com/OM-Berlin/OM-Skill-Library.git"
 KOPIEN="session-handoff reflect"
@@ -99,7 +100,7 @@ KOPIEN="session-handoff reflect"
 SKILLS_CLI="skills@1.11.0"
 
 # Soll-Liste Matt: die "skills" aus .claude-plugin/plugin.json von mattpocock/skills, Stand
-# mattpocock-skills 1.3.2 (Commit MATT_PIN). Nur Rückfall: update holt die aktuelle plugin.json und
+# mattpocock-skills (neuester Stand, ohne Pin). Nur Rückfall: update holt die aktuelle plugin.json und
 # merkt sich die Liste im Stempel; check und install nehmen dann diese. Nie alle Ordner des Repos:
 # Es enthält weitere (persönliche, veraltete) Skills, die nicht ins Plugin gehören.
 MATT_SKILLS="ask-matt diagnosing-bugs grill-with-docs triage improve-codebase-architecture
@@ -171,7 +172,6 @@ im_repo() { ( cd "$REPO_ROOT" && "$@" ); }
 
 # ---- Hilfen ------------------------------------------------------------------------------
 mk_repo() { case "$1" in "$MATT_NAME") echo "$MATT_REPO" ;; "$OM_NAME") echo "$OM_REPO" ;; *) echo "" ;; esac; }
-mk_pin()  { case "$1" in "$MATT_NAME") echo "$MATT_PIN" ;; *) echo "" ;; esac; }
 
 erste_zeile() { # liest Text aus $1, gibt die erste nicht leere Zeile aus
   local l
@@ -220,31 +220,25 @@ plugin_da() {
   printf '%s' "$CL_PL" | pyq plugin-claude "$1" "$REPO_ROOT"
 }
 
-# mk_pruefen <name>: setzt MK_STATE (ok|unbekannt|fehlt|abweichend|pin) und MK_TEXT.
+# mk_pruefen <name>: setzt MK_STATE (ok|unbekannt|fehlt|abweichend) und MK_TEXT.
 # unbekannt: Liste nicht lesbar, keine Aussage. fehlt: Liste gelesen, Marketplace nicht drin;
 # dann zählt auch ein aktives Plugin nicht als "da" (Quelle unbekannt), install legt ihn an.
 mk_pruefen() {
-  local name="$1" repo pin out rc ist ref
+  local name="$1" repo out rc ist
   MK_STATE="ok"; MK_TEXT=""
-  repo="$(mk_repo "$name")"; pin="$(mk_pin "$name")"
+  repo="$(mk_repo "$name")"
   out=""; rc=1
   lade CL_MK im_repo claude plugin marketplace list --json && { out="$(printf '%s' "$CL_MK" | pyq mkt-claude "$name")"; rc=$?; }
   if [ -z "$out" ] || [ "$rc" -ne 0 ]; then
-    # Liste nicht lesbar: Ohne Pin ist das egal, mit Pin nicht prüfbar.
-    if [ -n "$pin" ]; then MK_STATE="pin"; MK_TEXT="Pin nicht prüfbar"; else MK_STATE="unbekannt"; fi
+    # Liste nicht lesbar: keine Aussage über die Quelle.
+    MK_STATE="unbekannt"
     return 0
   fi
   [ "$out" = "unbekannt" ] && { MK_STATE="fehlt"; MK_TEXT="Quelle unbekannt"; return 0; }
-  ist="$(printf '%s' "$out" | cut -f2)"; ref="$(printf '%s' "$out" | cut -f3)"
+  ist="$(printf '%s' "$out" | cut -f2)"
   # Repo-Namen vergleichen ohne Groß-/Kleinschreibung (bash 3.2: tr statt ${var,,}).
   if [ "$(printf '%s' "$ist" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" ]; then
-    MK_STATE="abweichend"; MK_TEXT="Quelle weicht ab: ${ist:-unbekannt}"; return 0
-  fi
-  [ -n "$pin" ] || return 0
-  if [ -z "$ref" ]; then
-    MK_STATE="abweichend"; MK_TEXT="Quelle weicht ab: $ist, ohne Ref"
-  elif [ "$ref" != "$pin" ]; then
-    MK_STATE="abweichend"; MK_TEXT="Quelle weicht ab: $ist, Ref $ref"
+    MK_STATE="abweichend"; MK_TEXT="Quelle weicht ab: ${ist:-unbekannt}"
   fi
   return 0
 }
@@ -256,7 +250,7 @@ zustand() {
   plugin_da "$id"; rc=$?
   ZUSTAND_DA=0
   if [ "$rc" -eq 3 ]; then ZUSTAND="fehlt (Abfrage fehlgeschlagen)"
-  elif [ "$MK_STATE" = "abweichend" ] || [ "$MK_STATE" = "pin" ]; then ZUSTAND="fehlt ($MK_TEXT)"
+  elif [ "$MK_STATE" = "abweichend" ]; then ZUSTAND="fehlt ($MK_TEXT)"
   elif [ "$MK_STATE" = "fehlt" ] && [ "$rc" -eq 0 ]; then ZUSTAND="fehlt ($MK_TEXT)"
   elif [ "$rc" -eq 0 ]; then ZUSTAND="da"; ZUSTAND_DA=1
   else ZUSTAND="fehlt"
@@ -266,15 +260,13 @@ zustand() {
 # vorbereiten <id>: legt den Marketplace an, wenn er fehlt. Setzt FEHLER (leer bei Erfolg).
 # Ein bekannter, aber abweichender Marketplace wird nicht angefasst (kein Entfernen fremder Einträge).
 vorbereiten() {
-  local id="$1" name repo pin out rc
-  name="${id#*@}"; repo="$(mk_repo "$name")"; pin="$(mk_pin "$name")"
+  local id="$1" name repo out rc
+  name="${id#*@}"; repo="$(mk_repo "$name")"
   FEHLER=""
   case "$MK_STATE" in
     abweichend) FEHLER="Marketplace $name weicht ab (${MK_TEXT#Quelle weicht ab: }), bitte von Hand bereinigen" ;;
-    pin)        FEHLER="Pin von Marketplace $name nicht prüfbar" ;;
     unbekannt|fehlt)
-      if [ -n "$pin" ]; then out="$(im_repo claude plugin marketplace add "$repo#$pin" --scope local 2>&1)"; rc=$?
-      else out="$(im_repo claude plugin marketplace add "$repo" --scope local 2>&1)"; rc=$?; fi
+      out="$(im_repo claude plugin marketplace add "$repo" --scope local 2>&1)"; rc=$?
       if [ "$rc" -ne 0 ]; then
         FEHLER="$(erste_zeile "$out")"
         [ -n "$FEHLER" ] || FEHLER="Marketplace $name konnte nicht angelegt werden"
