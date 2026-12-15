@@ -11,7 +11,8 @@ if grep -q "$(printf '\r')" "$0" 2>/dev/null; then tr -d '\r' <"$0" | SELBSTTEST
 # startet jeden Hook einmal mit einem Probe-Aufruf. Sie können sie vollständig kopieren
 # und Ihrer Lehrgangsleitung schicken: Sie enthält den Ordnerpfad und Versionen, aber
 # keine Schlüssel und keine Inhalte Ihrer Dateien. Das Skript ändert nichts im Projekt.
-# Fehlen Basis-Skills (Claude Code, Codex), zeigt es eine Warnung mit dem Befehl zum Installieren;
+# Fehlen Basis-Skills (Claude Code oder der gemeinsame Ordner ~/.agents/skills für Codex,
+# Antigravity, Pi und OpenCode), zeigt es eine Warnung mit dem Befehl zum Installieren;
 # der Selbsttest bleibt dann grün.
 # Ausführlicher prüft: bash .claude/hooks/tests/run-all.sh
 # Tests: bash .claude/hooks/tests/test-selbsttest.sh
@@ -50,7 +51,7 @@ if . "$HOOKS/find-python.sh" 2>/dev/null && find_python; then
 else
   zeile "Python" "fehlt (gesucht: python3, python, py -3)"
 fi
-zeile "Node" "$(command -v node >/dev/null 2>&1 && erste_zeile node --version || echo "fehlt (nur für Pi nötig)")"
+zeile "Node" "$(command -v node >/dev/null 2>&1 && erste_zeile node --version || echo "fehlt (nötig für Pi, OpenCode und die Skill-Installation)")"
 zeile "Claude Code" "$(command -v claude >/dev/null 2>&1 && erste_zeile claude --version || echo "kein Befehl claude (Desktop-App?)")"
 zeile "autocrlf" "$(git config core.autocrlf 2>/dev/null || echo "nicht gesetzt")"
 echo
@@ -157,11 +158,11 @@ if [ -f .claude/scripts/om-skills.sh ]; then
   if [ "$SKILLS_RC" = 0 ]; then
     gut "alle Basis-Skills da (Profil kunde)"
   else
-    SKILLS_FEHLEN="$(printf '%s\n' "$SKILLS_OUT" | grep -c 'fehlt')"
-    hinweis "WARNUNG: Es fehlen Basis-Skills ($SKILLS_FEHLEN Zeile(n) mit \"fehlt\"). Die Hooks laufen trotzdem." \
+    SKILLS_FEHLEN="$(printf '%s\n' "$SKILLS_OUT" | grep -cE 'fehlt|doppelt')"
+    hinweis "WARNUNG: Basis-Skills fehlen oder sind doppelt ($SKILLS_FEHLEN Zeile(n) mit \"fehlt\" oder \"doppelt\"). Die Hooks laufen trotzdem." \
       "Prüfen: bash .claude/scripts/om-skills.sh check --profil kunde"
-    printf '           Installieren in Codex: bash .claude/scripts/om-skills.sh install --profil kunde --programm codex\n'
-    printf '%s\n' "$SKILLS_OUT" | grep 'fehlt' | head -n 4 | sed 's/^/           /'
+    printf '           Installieren für Codex, Antigravity, Pi und OpenCode: bash .claude/scripts/om-skills.sh install --profil kunde --programm agenten\n'
+    printf '%s\n' "$SKILLS_OUT" | grep -E 'fehlt|doppelt' | head -n 4 | sed 's/^/           /'
   fi
 else
   hinweis "Die Skill-Prüfung .claude/scripts/om-skills.sh fehlt in diesem Ordner."

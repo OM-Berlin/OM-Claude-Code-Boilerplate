@@ -24,6 +24,15 @@
             "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/list-recent-handoffs.sh\""
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/skills-auffrischen.sh\"",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [

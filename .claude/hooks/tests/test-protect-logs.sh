@@ -192,6 +192,20 @@ claude MultiEdit "{'file_path':P+'/wiki/thema.md','edits':[{'old_string':'kommt 
 deny "MultiEdit auf Seite mit Verlauf, old_string fehlt"
 claude MultiEdit "{'file_path':P+'/wiki/thema.md'}"
 deny "MultiEdit ohne edits"
+# PiEdit (Pi 1.10.0): jede Ersetzung gegen den Ausgangsstand, nicht nacheinander. Der Tausch zweier
+# Zeilen ist für MultiEdit (nacheinander) keine Änderung, für Pi schon.
+claude MultiEdit "{'file_path':P+'/decisions/log.md','edits':[{'old_string':'A gilt','new_string':'B gilt'},{'old_string':'B gilt','new_string':'A gilt'}]}"
+allow "MultiEdit nacheinander: Tausch hebt sich auf"
+claude PiEdit "{'file_path':P+'/decisions/log.md','edits':[{'old_string':'A gilt','new_string':'B gilt'},{'old_string':'B gilt','new_string':'A gilt'}]}"
+deny "PiEdit gegen den Ausgangsstand: Tausch ändert das Log"
+claude PiEdit "{'file_path':P+'/decisions/log.md','edits':[{'old_string':'B gilt.\\n','new_string':'B gilt.\\n- 2026-12-03: C gilt.\\n'}]}"
+allow "PiEdit hängt an"
+claude PiEdit "{'file_path':P+'/decisions/log.md','edits':[{'old_string':'B gilt. \\n','new_string':'x'}]}"
+deny "PiEdit braucht Pis unscharfe Suche: nicht nachrechenbar"
+claude PiEdit "{'file_path':P+'/decisions/log.md','edits':[{'old_string':'gilt','new_string':'galt'}]}"
+deny "PiEdit mit mehreren Treffern"
+claude PiEdit "{'file_path':P+'/src/app.ts','edits':[{'old_string':'kommt nicht vor','new_string':'x'}]}"
+allow "PiEdit außerhalb der Logs wird nicht geprüft"
 
 # --- 5. raw/ ---
 claude Edit "{'file_path':P+'/raw/quelle.md','old_string':'Originaltext.','new_string':'Neuer Text.'}"
@@ -651,7 +665,7 @@ reset_proj
 # --- 16. Weitere Verstecker in wiki/log.md und im Verlauf ---
 for v in '<?php' '%%' '- Eintrag %% versteckt' '<style>' '<SCRIPT>' '<template>' '<details>' '<textarea>' '<noscript>' '<iframe src=x>' '<Object>'; do
   V="$v" claude Edit "{'file_path':P+'/wiki/log.md','old_string':'# Log\n','new_string':'# Log\n' + os.environ['V'] + '\n'}"
-  deny "wiki/log.md: neue Zeile „$v“ versteckt alte Einträge"
+  deny "wiki/log.md: neue Zeile „${v}“ versteckt alte Einträge"
 done
 claude Edit "{'file_path':P+'/wiki/thema.md','old_string':'## Verlauf\n','new_string':'## Verlauf\n<Details>\n'}"
 deny "Verlauf: <Details> versteckt alte Einträge"

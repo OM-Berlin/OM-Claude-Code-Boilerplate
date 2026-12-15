@@ -7,5 +7,7 @@
 # PowerShell-Skripte mit CRLF, wie Windows PowerShell 5.1 sie erwartet.
 *.ps1 text eol=crlf
 
-# Nicht ins Startpaket (scripts/build-zip.sh nutzt git archive):
-scripts/ export-ignore
+# Nicht ins Startpaket (scripts/build-zip.sh nutzt git archive): nur der Ordner scripts/ an
+# der Wurzel. Ohne führenden Schrägstrich träfe das Muster auch .claude/scripts/ (om-skills.sh,
+# om-skills.py, wiki-lint.py fehlten dann im ZIP).
+/scripts/ export-ignore

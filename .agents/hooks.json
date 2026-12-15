@@ -11,7 +11,7 @@
   "gefaehrliche-befehle": {
     "PreToolUse": [
       {
-        "matcher": "run_command|view_file|grep_search",
+        "matcher": "run_command|send_command_input|manage_task|read_file|view_file|grep_search",
         "hooks": [
           {
             "type": "command",
@@ -19,6 +19,43 @@
             "timeout": 10
           }
         ]
+      }
+    ]
+  },
+  "log-schutz": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git -c \"alias.om-hook=!bash .claude/hooks/antigravity-adapter.sh pre-edit\" om-hook",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "formatierer": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git -c \"alias.om-hook=!bash .claude/hooks/antigravity-adapter.sh post-edit\" om-hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  },
+  "skills-auffrischen": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "git -c \"alias.om-hook=!bash .claude/hooks/skills-auffrischen.sh --json\" om-hook",
+        "timeout": 10
       }
     ]
   }
