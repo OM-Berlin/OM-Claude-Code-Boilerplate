@@ -8,6 +8,7 @@
 #       Zeile @[CLAUDE.md](./CLAUDE.md) fehlt, mit der Google Antigravity CLAUDE.md einbindet,
 #   (c) eine CLAUDE.md einen Pfad in Backticks nennt, den es nicht gibt,
 #   (d) eine der drei Dateien einen ausgemusterten Namen enthält.
+# Ordner aus .claude/hooks/tests/claude-md-ignore.txt prüft er nicht (siehe find_files).
 # Warum: Eine lange oder veraltete CLAUDE.md kostet bei jeder Sitzung Aufmerksamkeit
 # und verleitet Claude zu Fehlern. Der Wächter hält sie kurz und wahr.
 # Der zweite Teil dieser Datei prüft den Wächter selbst mit absichtlich kaputten Mustern.
@@ -41,11 +42,21 @@ chars() { LC_ALL=C tr -d '\200-\277' < "$1" | wc -c | tr -d ' '; }
 
 # find_files <root> <name>: Dateien dieses Namens. Ausgelassen wird, was nicht zu den Regeln
 # des Projekts gehört: Git-Interna, Abhängigkeiten, Build-Ausgaben, fremdes Material unter
-# raw/ und Arbeitskopien anderer Sitzungen (worktrees, .vibe, .wt).
+# raw/ und Arbeitskopien anderer Sitzungen (worktrees, .vibe, .wt). Dazu Ordner aus
+# .claude/hooks/tests/claude-md-ignore.txt (ein Pfad relativ zur Wurzel je Zeile, # für
+# Kommentare), etwa Schnappschüsse fremder Repos oder Kopien, die ein Generator erzeugt.
 find_files() {
+  local line extra=()
+  if [ -f "$1/.claude/hooks/tests/claude-md-ignore.txt" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%%#*}"; line="$(printf '%s' "$line" | sed 's/[[:space:]]*$//; s#/*$##')"
+      [ -n "$line" ] && extra+=( -o -path "$1/$line" )
+    done < "$1/.claude/hooks/tests/claude-md-ignore.txt"
+  fi
   find "$1" \( -name .git -o -name node_modules -o -name vendor -o -name dist -o -name raw \
     -o -name worktrees -o -name .vibe -o -name .wt -o -name .venv -o -name venv \
-    -o -name build -o -name .build -o -name DerivedData -o -name SourcePackages \) -prune \
+    -o -name build -o -name .build -o -name DerivedData -o -name SourcePackages \
+    ${extra[@]+"${extra[@]}"} \) -prune \
     -o -type f -name "$2" -print 2>/dev/null | sort
 }
 
@@ -193,6 +204,15 @@ cat docs/gibt-es-nicht.md
 ```
 MD
 expect_clean "Platzhalter, ~, /, http, Codeblöcke und .env.local werden nicht geprüft" "$fx"
+
+# Ausnahmeliste: ignorierte Ordner prüft der Wächter nicht, alle anderen weiter
+fx="$(clean_fx)"; mkdir -p "$fx/kopie/a" "$fx/.claude/hooks/tests"
+printf '# K\n\nSiehe `fehlt/ganz.md`.\n' > "$fx/kopie/a/CLAUDE.md"
+expect_hit "ohne Ausnahmeliste wird die Kopie geprüft" "$fx" "kopie/a/CLAUDE.md nennt den Pfad"
+printf '# Fremdes Repo\nkopie/   # Schnappschuss\n' > "$fx/.claude/hooks/tests/claude-md-ignore.txt"
+expect_clean "Ordner aus claude-md-ignore.txt wird ausgelassen" "$fx"
+printf '# U\n\nSiehe `fehlt.md`.\n' > "$fx/unter/CLAUDE.md"
+expect_hit "Ausnahmeliste lässt andere Ordner geprüft" "$fx" "unter/CLAUDE.md nennt den Pfad"
 
 # (d) ausgemusterte Namen
 for datei in CLAUDE.md AGENTS.md README.md unter/CLAUDE.md docs/README.md; do
