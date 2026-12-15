@@ -1,6 +1,6 @@
 # Startpaket Claude Code
 
-Dieses Startpaket ist ein leerer Projektordner mit allem, was ein gutes KI-Projekt von Anfang an braucht: eine kurze Regeldatei für die KI, eine feste Ordnerordnung, eine Übergabe zwischen Sitzungen und ein paar Schutzschalter. Es gehört zum Lehrgang der Akademie Dr. Obladen (Woche 4, Agentic Coding) und ist für Claude Code gebaut. Codex, Google Antigravity und Pi können es mitbenutzen, mit Lücken; die stehen im Abschnitt „Welches Programm kann was“.
+Dieses Startpaket ist ein leerer Projektordner mit allem, was ein gutes KI-Projekt von Anfang an braucht: eine kurze Regeldatei für die KI, eine feste Ordnerordnung, eine Übergabe zwischen Sitzungen und ein paar Schutzschalter. Es gehört zum Lehrgang der Akademie Dr. Obladen (Woche 4, Agentic Coding) und ist für Claude Code gebaut. Codex, Google Antigravity, Pi und OpenCode können es mitbenutzen; was jedes Programm kann, steht im Abschnitt „Welches Programm kann was“.
 
 Es enthält keinen App-Code, keine Zugangsdaten und keine echten Daten. Alles, was Sie bauen, entsteht in diesem Ordner.
 
@@ -31,7 +31,7 @@ Danach genügt in einem neuen, leeren Ordner: „Richte hier mein Startpaket ein
 
 ## Windows
 
-**Voraussetzungen:** Windows 10 oder 11 und „Git für Windows“ von git-scm.com, installiert mit den vorgeschlagenen Einstellungen. Git für Windows ist hier Pflicht, nicht nur empfohlen: Es bringt Git Bash mit, und Claude Code startet alle Hooks mit Git Bash. Fehlt Git Bash, nimmt Claude Code PowerShell; dann laufen die Hooks nicht, oder Claude Code sperrt sogar jeden Befehl. Installieren Sie außerdem Python 3 von python.org. Ohne Python sperrt der Log-Schutz (`protect-logs.sh`) jede Dateiänderung durch Claude Code und Codex, weil er Pfade dann nicht sicher prüfen kann; zudem fehlen der Prompt-Wächter und die Schreibsperre nach dem Laden eines Handoffs. Wer ohne Python arbeiten muss, trägt in `.om/config.json` `"logSchutz": "aus"` ein; die Sperre gefährlicher Befehle, die Handoff-Liste und der Formatierer laufen auch dann. `bash selbsttest.sh` meldet fehlendes Python als Problem.
+**Voraussetzungen:** Windows 10 oder 11 und „Git für Windows“ von git-scm.com, installiert mit den vorgeschlagenen Einstellungen. Git für Windows ist hier Pflicht, nicht nur empfohlen: Es bringt Git Bash mit, und Claude Code startet alle Hooks mit Git Bash. Fehlt Git Bash, nimmt Claude Code PowerShell; dann laufen die Hooks nicht, oder Claude Code sperrt sogar jeden Befehl. Installieren Sie außerdem Python 3 von python.org. Ohne Python sperrt der Log-Schutz (`protect-logs.sh`) jede Dateiänderung durch das KI-Programm, weil er Pfade dann nicht sicher prüfen kann; zudem fehlen der Prompt-Wächter und die Schreibsperre nach dem Laden eines Handoffs. Wer ohne Python arbeiten muss, trägt in `.om/config.json` `"logSchutz": "aus"` ein; die Sperre gefährlicher Befehle, die Handoff-Liste und der Formatierer laufen auch dann. `bash selbsttest.sh` meldet fehlendes Python als Problem.
 
 **Einrichten:**
 
@@ -54,7 +54,7 @@ Läuft ein Hook nicht, fehlt nur sein Schutz; Ihre Dateien bleiben unberührt. A
 
 ```
 CLAUDE.md            Regeldatei. Claude liest sie bei jedem Start. Vorlage mit Platzhaltern
-AGENTS.md            Zeiger auf CLAUDE.md für Codex, Antigravity und Pi
+AGENTS.md            Zeiger auf CLAUDE.md für Codex, Antigravity, Pi und OpenCode
 README.md            diese Anleitung
 einrichten.sh/.ps1   einmal ausführen nach dem Entpacken
 selbsttest.sh        zeigt, ob die Hooks auf diesem Rechner laufen
@@ -68,10 +68,11 @@ projects/            die eigentliche Arbeit, ein Ordner je Vorhaben
 outputs/             fertige Ergebnisse
 uebungen/            erfundene Übungsdateien für Dienstag und Donnerstag
 .claude/             Einstellungen, Hooks, Skill-Prüfung und die Skills session-handoff und reflect für Claude Code
-.om/                 Schalter dieses Projekts (config.json: skillProfil, sessionFlush, logSchutz)
+.om/                 Schalter dieses Projekts (config.json: skillProfil, sessionFlush, logSchutz, skillsAuffrischen)
 .codex/              Hooks für Codex
-.agents/             die Skills session-handoff und reflect für Codex, Antigravity und Pi, Hooks für Antigravity
-.pi/                 Erweiterung für Pi, die gefährliche Befehle sperrt
+.agents/             die Skills session-handoff und reflect für Codex, Antigravity, Pi und OpenCode, Hooks für Antigravity
+.pi/                 Erweiterung für Pi mit den Schutz-Hooks
+.opencode/           Plugin für OpenCode mit den Schutz-Hooks
 .obsidian/           eine Einstellung für Obsidian: normale Markdown-Links
 ```
 
@@ -82,12 +83,13 @@ Ein Hook ist ein kleines Programm, das Claude Code bei einem bestimmten Ereignis
 | Hook | Wann | Was er tut |
 |---|---|---|
 | `block-dangerous-commands.sh` | vor Bash, PowerShell (nur Windows), Read und Grep | Er sperrt `rm -rf` auf `/` oder den Home-Ordner, `git push --force` auf main, `git reset --hard`, `git checkout .` und `git restore .` (beide werfen alle ungesicherten Änderungen weg) sowie das Lesen von `.env`-Dateien, auch mit `diff`, `cmp` oder einem rekursiven `grep` über den ganzen Ordner. Einzelne Dateien (`git restore datei.txt`) und Branch-Wechsel bleiben erlaubt. Unter Windows erkennt er dieselben Befehle auch in der Schreibweise von cmd und PowerShell (`rd /s`, `del /s`, `Remove-Item -Recurse`, `Get-Content`, `Select-String`, `findstr`) und verpackt in `cmd /c` oder `powershell -Command`; einen Befehl mit `-EncodedCommand` sperrt er immer, weil er ihn nicht lesen kann. Dafür endet er mit Exitcode 2; Claude Code bricht den Befehl ab, Claude liest den Grund und sucht einen anderen Weg. Er ist ein Sicherheitsgurt gegen Versehen, keine Sandbox: Wer einen Umweg wählt, etwa ein Skript, liest die Datei trotzdem. |
+| `skills-auffrischen.sh` | beim Start (Claude Code, Codex, Antigravity) | Er frischt höchstens alle 7 Tage im Hintergrund die Skills in `~/.agents/skills` auf (Abschnitt „Skills in allen fünf Programmen“). Die Sitzung wartet nicht darauf. |
 | `list-recent-handoffs.sh` | beim Start | Er zeigt die drei neuesten offenen Übergaben aus `brainstorms/sessions/`. So sehen Sie und Claude sofort, wo die letzte Sitzung aufgehört hat. |
 | `handoff-offer-guard.sh` | bei jeder Nachricht | Er erkennt, ob Sie nur einen Handoff laden oder einen echten Auftrag geben. Lädt jemand nur den Handoff, bittet er Claude um ein kurzes Fazit statt um Arbeit. |
 | `handoff-briefing-gate.sh` | vor jedem Werkzeug | Nach dem bloßen Laden eines Handoffs erlaubt er nur Lese-Werkzeuge. Ihre nächste Nachricht hebt die Sperre auf, damit Claude nicht von selbst mit dem „nächsten Schritt“ loslegt. |
-| `protect-logs.sh` | vor jedem Schreiben (Claude Code und Codex) | Er hält Logs und Quellen heil (Abschnitt „Log-Schutz“). |
+| `protect-logs.sh` | vor jedem Schreiben (alle fünf Programme) | Er hält Logs und Quellen heil (Abschnitt „Log-Schutz“). |
 | `session-flush.sh` | am Sessionende und vor dem Zusammenfassen des Gesprächs | Er schreibt eine kurze Zusammenfassung ins Tageslog (Abschnitt „Tageslog und reflect“). Nur in Claude Code. |
-| `format-after-edit.sh` | nach jeder Dateiänderung | Er formatiert die geänderte Datei, wenn das Projekt Prettier (lokal in `node_modules`) oder Ruff (mit `pyproject.toml`) mitbringt. Ohne Formatierer tut er nichts und lädt auch nichts nach. |
+| `format-after-edit.sh` | nach jeder Dateiänderung (Claude Code und Antigravity) | Er formatiert die geänderte Datei, wenn das Projekt Prettier (lokal in `node_modules`) oder Ruff (mit `pyproject.toml`) mitbringt. Ohne Formatierer tut er nichts und lädt auch nichts nach. |
 
 **Selbst ausprobieren:**
 
@@ -98,7 +100,7 @@ echo '{"tool_name":"Bash","tool_input":{"command":"git reset --hard"}}' \
 
 Das ergibt die Sperrmeldung und `Exitcode: 2`. Mit `git status` statt `git reset --hard` ist der Exitcode 0.
 
-**Abschalten:** Steht die Umgebungsvariable `OM_SCHUTZ_HOOK` auf `aus`, lässt `block-dangerous-commands.sh` alles durch; im Startpaket ist er an. In Claude Code setzen Sie den Wert in `.claude/settings.json` unter `"env"`, in Codex, Antigravity und Pi nur in der Shell, aus der Sie das Programm starten (`export OM_SCHUTZ_HOOK=aus`).
+**Abschalten:** Steht die Umgebungsvariable `OM_SCHUTZ_HOOK` auf `aus`, lässt `block-dangerous-commands.sh` alles durch; im Startpaket ist er an. In Claude Code setzen Sie den Wert in `.claude/settings.json` unter `"env"`, in Codex, Antigravity, Pi und OpenCode nur in der Shell, aus der Sie das Programm starten (`export OM_SCHUTZ_HOOK=aus`).
 
 **Alle Tests:** `bash .claude/hooks/tests/run-all.sh`. Jeder Hook hat dort eine eigene Testdatei. Überspringt sich ein Test, etwa weil Python fehlt, nennt die Zusammenfassung ihn, und die letzte Zeile zählt die übersprungenen Testdateien.
 
@@ -110,23 +112,33 @@ Wichtig: Die Hooks sind eine Bremse gegen Versehen, keine Sicherheitsgrenze. Wer
 
 ## Welches Programm kann was
 
-Das Paket ist für Claude Code gebaut. Die Regeln stehen nur in `CLAUDE.md`. Die anderen Programme lesen zuerst `AGENTS.md`, einen kurzen Zeiger, der sie auffordert, `CLAUDE.md` vollständig zu lesen. Google Antigravity bindet `CLAUDE.md` über die Zeile `@[CLAUDE.md](./CLAUDE.md)` sogar direkt ein. Den Skill `session-handoff` gibt es zweimal mit gleichem Inhalt: in `.claude/skills/` für Claude Code und in `.agents/skills/` für die anderen.
+Das Paket ist für Claude Code gebaut. Die Regeln stehen nur in `CLAUDE.md`. Die anderen Programme lesen zuerst `AGENTS.md`, einen kurzen Zeiger, der sie auffordert, `CLAUDE.md` vollständig zu lesen. Google Antigravity bindet `CLAUDE.md` über die Zeile `@[CLAUDE.md](./CLAUDE.md)` sogar direkt ein.
 
-| Programm | Regeln | Skill `session-handoff` | Schutz-Hooks | Geprüft am 21.11.2026 |
-|---|---|---|---|---|
-| Claude Code 2.1.328 | `CLAUDE.md` direkt | ja | alle fünf | Tests grün; Probelauf nicht möglich, weil das Nutzungslimit erreicht war |
-| Codex CLI 0.171.0 | liest den Zeiger, öffnet dann `CLAUDE.md` selbst | ja | Übergabe-Liste beim Start, Sperre gefährlicher Befehle | Probelauf: Regel und Skill gefunden; Hooks nur mit Testdaten geprüft |
-| Google Antigravity 1.104.0 (IDE) | `CLAUDE.md` über den Zeiger eingebunden | ja | Übergabe-Liste beim Start, Sperre gefährlicher Befehle, Lesen und Suchen in `.env` | nur mit Testdaten aus der Doku (siehe unten); Hooks nie in einem echten Lauf gesehen |
-| Pi 1.1.0 | liest den Zeiger, öffnet dann `CLAUDE.md` selbst | ja, nach Freigabe des Ordners | nur die Sperre gefährlicher Befehle, nach Freigabe des Ordners | Probelauf: Regel gefunden, Sperre wirkt |
+| Programm | Skills kommen aus | Schutz-Hooks | Was Sie einmal tun müssen |
+|---|---|---|---|
+| Claude Code | Plugin `mattpocock-skills`, dazu `.claude/skills/` | alle (`.claude/settings.json`) | dem Ordner vertrauen |
+| Codex CLI 0.177.4 | `~/.agents/skills/` und `.agents/skills/` | Übergabe-Liste, Sperre gefährlicher Befehle und des Lesens von `.env`, Log-Schutz (`.codex/hooks.json`) | dem Projekt vertrauen und die Hooks einmal mit `/hooks` bestätigen |
+| Google Antigravity (CLI `agy` 1.5.31) | `~/.agents/skills/` und `.agents/skills/` | dieselben, dazu der Formatierer (`.agents/hooks.json`) | nichts |
+| Pi 1.10.0 | `~/.agents/skills/` und `.agents/skills/` | Übergabe-Liste, Sperre gefährlicher Befehle und des Lesens von `.env`, Log-Schutz (`.pi/extensions/`) | dem Ordner vertrauen (Frage beim Start oder `/trust`) |
+| OpenCode 1.19.6 | `~/.agents/skills/` und `.agents/skills/` | Übergabe-Liste, Sperre gefährlicher Befehle und des Lesens von `.env`, Log-Schutz (`.opencode/plugins/`) | nichts |
+
+**Geprüft am 15.12.2026 mit echten Läufen.** Alle fünf Programme haben bestanden: Sie befolgten die Regeln aus `CLAUDE.md`, fanden die Skills `session-handoff`, `reflect`, `grilling`, `tdd` und `domain-modeling`, zeigten beim Start die Liste offener Übergaben, sperrten `git reset --hard` und das Lesen von `.env` und ließen das Tageslog nur ergänzen. Codex tat das erst, nachdem das Projekt als vertraut galt und die Hooks mit `/hooks` bestätigt waren, Pi erst nach der Freigabe des Ordners.
+
+**Programme installieren** (im Terminal; die letzten beiden brauchen Node.js von nodejs.org):
+
+```bash
+curl -fsSL https://antigravity.google/cli/install.sh | bash   # Antigravity-CLI agy
+npm i -g opencode-ai                                          # OpenCode
+npm i -g @earendil-works/pi-coding-agent                      # Pi
+```
 
 Was Sie wissen sollten:
 
-- **Nur in Claude Code:** der Prompt-Wächter und die Schreibsperre nach dem Laden eines Handoffs, der Formatierer und die Sperre des Modus ohne Rückfragen.
-- **Codex** startet Hooks aus `.codex/hooks.json` erst, wenn Sie dem Ordner vertrauen und die Hooks mit `/hooks` freigeben.
-- **Antigravity:** Auf dem Testrechner ist Antigravity 1.104.0 installiert (die Entwicklungsumgebung mit dem Starter `agy`). Diese Version kennt noch keine Hooks. Die Hooks für Antigravity sind deshalb nur nach der Dokumentation gebaut (antigravity.google/docs/hooks) und nie in einem echten Lauf gesehen. Es kann sein, dass sie bei Ihnen nicht anspringen. Verlassen Sie sich dort nicht auf die Sperre.
-- **Pi** fragt vor Befehlen nicht nach; es hat kein Berechtigungssystem. Die Erweiterung `.pi/extensions/schutz-hooks.ts` lädt Pi erst, wenn Sie dem Ordner vertrauen (Frage beim Start oder `/trust`). Ohne diese Freigabe läuft Pi ganz ohne Schutz, und auch mit ihr ist die Sperre nur ein Sicherheitsgurt. Jedes Projekt aus diesem Paket hat eine `.env.local`. Halten Sie deshalb echte Schlüssel aus dem Projektordner heraus, solange Sie Pi benutzen, oder nutzen Sie Pi nicht für Projekte mit Schlüsseln.
-- **Windows:** Codex und Antigravity starten ihre Hooks unter Windows mit cmd.exe oder PowerShell. Deshalb rufen ihre Befehle bash über einen Git-Alias auf (`git -c "alias.om-hook=!bash ..." om-hook`), der in jeder dieser Shells gleich aussieht. Die Pi-Erweiterung sucht Git Bash selbst und meldet auf stderr, wenn sie keines findet; dann ist ihre Sperre aus.
-- Die **Gemini CLI** ist ein anderes Programm als Antigravity. Sie liest in der getesteten Version 0.19.4 weder `AGENTS.md` noch Skills von selbst und gehört nicht zum Paket.
+- **Nur in Claude Code:** der Prompt-Wächter, die Schreibsperre nach dem Laden eines Handoffs, das Tageslog am Sitzungsende und die Sperre des Modus ohne Rückfragen.
+- **Pi** fragt vor Befehlen nicht nach; es hat kein Berechtigungssystem. Ohne die Freigabe des Ordners lädt Pi die Erweiterung nicht und läuft ganz ohne Schutz. Halten Sie echte Schlüssel aus dem Projektordner heraus, solange Sie Pi benutzen.
+- **Antigravity** lässt einen Befehl durch, wenn ein Hook mit einem Fehler endet. Der Adapter macht deshalb aus jedem Fehler eine Sperre; ohne Python sperrt er jede Dateiänderung.
+- **OpenCode** hängt die Übergabe-Liste über eine Schnittstelle an, die OpenCode als experimentell markiert. Sie kann sich mit einer neuen Version ändern.
+- **Windows:** Codex und Antigravity starten ihre Hooks mit cmd.exe oder PowerShell. Deshalb rufen ihre Befehle bash über einen Git-Alias auf (`git -c "alias.om-hook=!bash ..." om-hook`), der in jeder dieser Shells gleich aussieht. Die Erweiterung für Pi und das Plugin für OpenCode suchen Git Bash selbst; finden sie keines, ist ihre Sperre aus.
 
 ## Übergaben zwischen Sitzungen
 
@@ -134,26 +146,31 @@ Am Ende einer Sitzung sagen Sie „Mach einen Handoff“. Der Skill `session-han
 
 ## Skills von Matt Pocock
 
-Aus der Sammlung `mattpocock-skills` nutzt das Paket `grilling`, `diagnosing-bugs`, `tdd` und `code-review`. In `.claude/settings.json` ist die Sammlung mit `ref` auf einen festen Stand gelegt: den Commit `4ae2317`, Version 1.3.2. So ändern sich die Skills während des Lehrgangs nicht von selbst. Claude Code kann einen solchen Commit-Stand erst ab Version 2.1.324 lesen.
+Aus der Sammlung `mattpocock-skills` nutzt das Paket `grilling`, `diagnosing-bugs`, `tdd` und `code-review`. In `.claude/settings.json` ist die Sammlung mit `ref` auf einen festen Stand gelegt: den Commit `4ae2317`, Version 1.3.2. So ändern sich die Skills in Claude Code während des Lehrgangs nicht von selbst. Claude Code kann einen solchen Commit-Stand erst ab Version 2.1.324 lesen.
 
 **Wenn die Skills fehlen:** Bei einer älteren Version bietet Claude Code die Sammlung nicht an. Sie merken es daran, dass der Skill `grilling` fehlt: Er erscheint nicht in der Liste, die nach der Eingabe von `/` aufgeht, und Schritt 4 aus „Startklar, ohne Befehle zu tippen“ läuft ins Leere. Geben Sie dann im Terminal `claude update` ein, starten Sie Claude Code neu und bestätigen Sie die Installation der Skills erneut (Schritt 5 im Abschnitt „Hintergrund: die Einrichtung von Hand“). `einrichten.sh` und `einrichten.ps1` warnen vor einer zu alten Version, wenn sie `claude --version` lesen können. In der Desktop-App gibt es diesen Befehl nicht; sie aktualisiert sich selbst. Starten Sie die App neu; sie bietet die Skills dann erneut an.
 
 Die Festlegung greift nur, wenn Claude Code die Sammlung zum ersten Mal einträgt. Wer sie schon früher ohne Festlegung eingetragen hat, behält seinen Stand. Auf einen neueren Stand wechseln Sie so: Suchen Sie auf github.com/mattpocock/skills den Commit der gewünschten Version, tragen Sie seine volle Kennung (40 Zeichen) in `.claude/settings.json` bei `ref` ein, geben Sie in Claude Code `/plugin marketplace remove mattpocock` ein und starten Sie Claude Code neu. Dann bietet es die Installation wieder an.
 
-## Skills in Claude Code und Codex
+## Skills in allen fünf Programmen
 
-Die Basis-Skills (die Sammlung `mattpocock-skills` und die Skills `session-handoff` und `reflect`) sollen in Claude Code und in Codex da sein. Das Skript `.claude/scripts/om-skills.sh` prüft das und installiert auf Wunsch, was in Codex fehlt:
+Claude Code holt die Sammlung `mattpocock-skills` als Plugin (siehe oben). Codex, Antigravity, Pi und OpenCode lesen alle denselben Ordner in Ihrem Benutzerordner: `~/.agents/skills/`. Dort liegt jeder Skill von Matt Pocock genau einmal, installiert mit der skills-CLI (`npx skills`, braucht Node.js). Diese Kopie ist nicht festgelegt, sondern bekommt den neuesten Stand. `session-handoff` und `reflect` bringt das Projekt in `.agents/skills/` selbst mit. Das Skript `.claude/scripts/om-skills.sh` prüft alles und installiert auf Wunsch, was fehlt:
 
 ```bash
-bash .claude/scripts/om-skills.sh check --profil kunde                       # prüfen, ändert nichts
-bash .claude/scripts/om-skills.sh install --profil kunde --programm codex    # in Codex installieren
+bash .claude/scripts/om-skills.sh check --profil kunde                         # prüfen, ändert nichts
+bash .claude/scripts/om-skills.sh install --profil kunde --programm agenten    # nach ~/.agents/skills installieren
+bash .claude/scripts/om-skills.sh update                                       # auffrischen
 ```
 
-Jede Zeile der Ausgabe nennt Programm, Skill und „da“ oder „fehlt“. Der Exitcode ist 0, wenn nichts fehlt. `einrichten.sh` und `einrichten.ps1` rufen die Prüfung im letzten Schritt auf und fragen, ob sie die Skills in Codex installieren sollen; das ändert Ihre Codex-Einstellungen im Benutzerordner, deshalb geschieht es nur nach einem „j“. `selbsttest.sh` zeigt den Stand als Warnung mit dem Befehl zum Installieren und bleibt dabei grün. Claude Code holt die Sammlung beim ersten Start des Ordners selbst (siehe oben). OpenCode und Pi lesen `AGENTS.md` und die Skills in `.agents/skills/`; sie brauchen keine Installation. Das Profil steht in `.om/config.json` (`skillProfil`, hier `kunde`).
+Jede Zeile der Ausgabe nennt Programm, Skill und „da“ oder „fehlt“. Der Exitcode ist 0, wenn nichts fehlt und nichts doppelt ist. `einrichten.sh` und `einrichten.ps1` prüfen im letzten Schritt und fragen, ob sie die Skills nach `~/.agents/skills` installieren sollen; das geschieht nur nach einem „j“. `selbsttest.sh` zeigt den Stand als Warnung und bleibt dabei grün. Das Profil steht in `.om/config.json` (`skillProfil`, hier `kunde`).
+
+**Nicht doppelt installieren:** Installieren Sie Matts Skills nicht zusätzlich als Codex-Plugin (`codex plugin add`) oder Antigravity-Plugin (`agy plugin install`). Sonst sieht das Programm jeden Skill zweimal. Die Prüfung meldet das als „doppelt“ und nennt den Befehl zum Entfernen; sie löscht selbst nichts.
+
+**Aktuell halten:** Der Hook `skills-auffrischen.sh` startet beim Sitzungsstart in Claude Code, Codex und Antigravity höchstens alle 7 Tage im Hintergrund `om-skills.sh update`. Das Ergebnis steht in `~/.agents/.om-skills-update.json`. Ohne Node.js oder Netz tut er nichts. **Abschalten:** In `.om/config.json` den Wert `"skillsAuffrischen"` auf `"aus"` setzen.
 
 ## Tageslog und reflect
 
-Am Ende jeder Sitzung in Claude Code fasst der Hook `session-flush.sh` das Gespräch in wenigen Sätzen zusammen und hängt sie an die Tagesdatei `brainstorms/tageslog/JJJJ-MM-TT.md` an. Er läuft auch, bevor Claude Code ein langes Gespräch zusammenfasst. Dafür startet er im Hintergrund ein zweites, kurzes Claude; ohne den Befehl `claude` tut er nichts. Für Codex gibt es keinen solchen Hook.
+Am Ende jeder Sitzung in Claude Code fasst der Hook `session-flush.sh` das Gespräch in wenigen Sätzen zusammen und hängt sie an die Tagesdatei `brainstorms/tageslog/JJJJ-MM-TT.md` an. Er läuft auch, bevor Claude Code ein langes Gespräch zusammenfasst. Dafür startet er im Hintergrund ein zweites, kurzes Claude; ohne den Befehl `claude` tut er nichts. In den anderen Programmen gibt es diesen Hook nicht.
 
 Die Tageslogs sind Rohmaterial. Der Skill `reflect` macht daraus Wissen: Sagen Sie „reflect“ oder „Tageslog einpflegen“, dann hebt er neue Blöcke in die Wiki-Seiten und, wenn etwas Hartes entschieden wurde, nach `decisions/log.md`. Er läuft nur, wenn Sie ihn rufen.
 
@@ -205,7 +222,8 @@ Die erste Fassung dieses Pakets gab es zum Workshop im September 2026. Für den 
 - **Wiki im offenen Format OKF 0.3** mit Vorlage und Prüfung; Obsidian schreibt normale Markdown-Links.
 - **Übungsdateien** für Dienstag und Donnerstag liegen in `uebungen/`.
 - **Sicherer Standard:** Der Modus ohne Rückfragen ist gesperrt, und `einrichten.sh` prüft die Hooks mit ihren Tests.
-- **Vier Programme:** Codex, Antigravity und Pi lesen dieselben Regeln und denselben Handoff-Skill; die Übergabe-Liste und die Sperre gefährlicher Befehle laufen auch dort (Tabelle oben).
+- **Fünf Programme:** Codex, Antigravity, Pi und OpenCode lesen dieselben Regeln und Skills; Übergabe-Liste, Sperren und Log-Schutz laufen auch dort, im Dezember 2026 mit echten Läufen geprüft (Tabelle oben).
+- **Ein Ort für Skills:** Die anderen Programme lesen Matts Skills aus `~/.agents/skills`; ein Hook frischt sie höchstens alle 7 Tage auf.
 - **Feste Skill-Version:** Die Skills von Matt Pocock sind auf Version 1.3.2 festgelegt.
 - **Einrichten per Auftrag:** Vorn steht ein Auftrag an Claude statt Terminal-Befehlen; die Befehle stehen zum Nachlesen im Abschnitt „Hintergrund“. Der Skill `my-boilerplate` holt die neueste Fassung direkt von GitHub.
 - **Windows:** Eigener Abschnitt mit Einrichtung und den häufigsten Problemen, neuer Selbsttest `selbsttest.sh`, feste LF-Zeilenenden über `.gitattributes`, Sperre auch für das PowerShell-Werkzeug von Claude Code.
@@ -227,7 +245,7 @@ Das alles erledigt Claude für Sie, wenn Sie den Auftrag oben geben. Hier steht 
    ```
 4. **Claude Code starten.** Tippen Sie `claude` (oder `codex`). In der Desktop-App wählen Sie stattdessen den Ordner aus. Bestätigen Sie, dass Sie dem Ordner vertrauen; erst dann laufen die Hooks.
 5. **Skills von Matt Pocock installieren.** Claude Code bietet beim ersten Start an, die Skill-Sammlung `mattpocock-skills` zu installieren. Bestätigen Sie das. Kommt keine Frage, geben Sie ein: `/plugin marketplace add mattpocock/skills#4ae2317ddb22b046e26455e4f9c9b3aaaf62212d` und danach `/plugin install mattpocock-skills@mattpocock`. Das braucht Claude Code ab Version 2.1.324 (`claude --version`); warum und was bei einer älteren Version passiert, steht im Abschnitt „Skills von Matt Pocock“. Die Desktop-App aktualisiert sich selbst und hat keinen Befehl `claude --version`; dort müssen Sie nichts prüfen.
-6. **Prüfen.** Geben Sie `/hooks` ein. Dort sollten die fünf Hooks aus dem Abschnitt „Die Hooks“ stehen. Ob sie auf Ihrem Rechner auch laufen, zeigt `bash selbsttest.sh` im Terminal (unter Windows in Git Bash).
+6. **Prüfen.** Geben Sie `/hooks` ein. Dort sollten die Hooks aus dem Abschnitt „Die Hooks“ stehen. Ob sie auf Ihrem Rechner auch laufen, zeigt `bash selbsttest.sh` im Terminal (unter Windows in Git Bash).
 7. **Regeldatei ausfüllen lassen.** Schreiben Sie: „Frag mich mit dem Skill grilling zu meinem Vorhaben aus und füll danach CLAUDE.md aus. Bleib unter 60 Zeilen.“
 
 Danach geht es mit den Übungen in `uebungen/index.md` weiter.

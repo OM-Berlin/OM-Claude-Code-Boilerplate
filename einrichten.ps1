@@ -7,10 +7,10 @@
 # Tut dasselbe wie einrichten.sh, alles nur in diesem Ordner: .env.local anlegen,
 # eigene Git-Geschichte beginnen, prüfen, dass .env.local nie hochgeladen wird und die
 # Hooks mit ihren Tests prüfen (über Git Bash, wenn es installiert ist). Dann prüft es die
-# Basis-Skills in Claude Code und Codex (ebenfalls über Git Bash) und bietet an, sie in Codex
-# zu installieren. Am Ende warnt es, wenn Ihr Claude Code für die Skills von Matt Pocock zu alt
+# Basis-Skills aller fünf Programme (ebenfalls über Git Bash) und bietet an, die Skills von
+# Matt Pocock in den gemeinsamen Ordner ~/.agents/skills zu installieren. Am Ende warnt es, wenn Ihr Claude Code für die Skills von Matt Pocock zu alt
 # ist (vor 2.1.324). Globale Einstellungen auf Ihrem Rechner fasst das Skript nicht an, außer
-# Sie antworten bei Schritt 6 mit "j": Dann trägt es die Skills in Ihre Codex-Einstellungen ein.
+# Sie antworten bei Schritt 6 mit "j": Dann legt es die Skills unter ~/.agents/skills ab.
 # =========================================================================
 $ErrorActionPreference = "Continue"  # Git schreibt Hinweise auf stderr, das soll nicht abbrechen
 Set-Location -Path $PSScriptRoot
@@ -118,9 +118,9 @@ if (-not $bash) {
     }
 }
 
-# 6. Skills prüfen (Claude Code und Codex). Das Prüfskript ist ein bash-Skript und läuft über
+# 6. Skills prüfen (alle fünf Programme). Das Prüfskript ist ein bash-Skript und läuft über
 # Git Bash. Der Aufruf liest nur; installiert wird nur nach "j".
-$skillsBefehl = "bash .claude/scripts/om-skills.sh install --profil kunde --programm codex"
+$skillsBefehl = "bash .claude/scripts/om-skills.sh install --profil kunde --programm agenten"
 if (-not (Test-Path ".claude/scripts/om-skills.sh")) {
     Write-Host "  [6/6] Skill-Prüfung übersprungen, weil .claude/scripts/om-skills.sh fehlt."
 } elseif (-not $bash) {
@@ -133,19 +133,20 @@ if (-not (Test-Path ".claude/scripts/om-skills.sh")) {
     } else {
         Write-Host "  [6/6] Nicht alle Basis-Skills sind da:"
         $skillsOut | ForEach-Object { Write-Host "        $_" }
-        $codexFehlt = ($skillsOut | Where-Object { "$_" -match '^Codex  mattpocock-skills.*fehlt' })
-        if ((Get-Command codex -ErrorAction SilentlyContinue) -and $codexFehlt) {
+        # Anbieten nur, wenn Matts Skills im gemeinsamen Ordner fehlen (nicht bei fehlenden Projektkopien).
+        $mattFehlt = ($skillsOut | Where-Object { "$_" -match '^Agenten  .*  fehlt$' -and "$_" -notmatch 'Projektkopie' })
+        if ($mattFehlt) {
             if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
-                $antwort = Read-Host "        Die Skills von Matt Pocock auch in Codex installieren? Das ändert Ihre Codex-Einstellungen im Benutzerordner. [j/N]"
+                $antwort = Read-Host "        Die Skills von Matt Pocock für Codex, Antigravity, Pi und OpenCode installieren? Das legt sie in Ihrem Benutzerordner unter ~/.agents/skills ab. [j/N]"
                 if ($antwort -match '^(j|ja)$') {
-                    & $bash .claude/scripts/om-skills.sh install --profil kunde --programm codex 2>&1 | ForEach-Object { Write-Host "        $_" }
+                    & $bash .claude/scripts/om-skills.sh install --profil kunde --programm agenten 2>&1 | ForEach-Object { Write-Host "        $_" }
                     Write-Host "        Nachprüfung:"
-                    & $bash .claude/scripts/om-skills.sh check --profil kunde --programm codex 2>&1 | ForEach-Object { Write-Host "        $_" }
+                    & $bash .claude/scripts/om-skills.sh check --profil kunde --programm agenten 2>&1 | ForEach-Object { Write-Host "        $_" }
                 } else {
                     Write-Host "        Nicht installiert. Später in Git Bash nachholen: $skillsBefehl"
                 }
             } else {
-                Write-Host "        Kein Terminal für eine Rückfrage. Zum Installieren in Codex, in Git Bash: $skillsBefehl"
+                Write-Host "        Kein Terminal für eine Rückfrage. Zum Installieren, in Git Bash: $skillsBefehl"
             }
         } else {
             Write-Host "        Prüfen jederzeit, in Git Bash: bash .claude/scripts/om-skills.sh check --profil kunde"

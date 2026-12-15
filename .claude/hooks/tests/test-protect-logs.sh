@@ -651,7 +651,7 @@ reset_proj
 # --- 16. Weitere Verstecker in wiki/log.md und im Verlauf ---
 for v in '<?php' '%%' '- Eintrag %% versteckt' '<style>' '<SCRIPT>' '<template>' '<details>' '<textarea>' '<noscript>' '<iframe src=x>' '<Object>'; do
   V="$v" claude Edit "{'file_path':P+'/wiki/log.md','old_string':'# Log\n','new_string':'# Log\n' + os.environ['V'] + '\n'}"
-  deny "wiki/log.md: neue Zeile „$v“ versteckt alte Einträge"
+  deny "wiki/log.md: neue Zeile „${v}“ versteckt alte Einträge"
 done
 claude Edit "{'file_path':P+'/wiki/thema.md','old_string':'## Verlauf\n','new_string':'## Verlauf\n<Details>\n'}"
 deny "Verlauf: <Details> versteckt alte Einträge"

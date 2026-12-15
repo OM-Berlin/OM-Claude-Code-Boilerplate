@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Tests für die Schutz-Hooks in Codex, Antigravity und Pi. Jedes Programm schickt
+# Tests für die Schutz-Hooks in Codex, Antigravity, Pi und OpenCode. Jedes Programm schickt
 # sein eigenes JSON, in der Form aus seiner offiziellen Doku. Geprüft wird der echte
-# Aufruf aus .codex/hooks.json und .agents/hooks.json sowie die Pi-Erweiterung
-# .pi/extensions/schutz-hooks.ts (nur wenn Node TypeScript direkt laden kann).
+# Aufruf aus .codex/hooks.json und .agents/hooks.json, die Pi-Erweiterung
+# .pi/extensions/schutz-hooks.ts (nur wenn Node TypeScript direkt laden kann) und das
+# OpenCode-Plugin .opencode/plugins/schutz-hooks.js (mit Node).
 # Lauf: bash .claude/hooks/tests/test-harness-hooks.sh
 set -uo pipefail
 # Der Schalter aus der eigenen Shell darf die Tests nicht abschalten.
@@ -26,6 +27,9 @@ cp "$ROOT/.codex/hooks.json" "$PROJ/.codex/"
 cp "$ROOT/.agents/hooks.json" "$PROJ/.agents/"
 printf -- '---\ntype: session-handoff\ntopic: Testthema\nstatus: aktiv\nupdated: 2026-11-20 10:00\n---\n' \
   > "$PROJ/brainstorms/sessions/2026-11-20-1000-testthema.md"
+mkdir -p "$PROJ/brainstorms/tageslog"
+printf 'erste Zeile\n' > "$PROJ/brainstorms/tageslog/2026-12-01.md"
+printf 'hallo\n' > "$PROJ/README.md"
 git -C "$PROJ" init -q -b feature 2>/dev/null || { git -C "$PROJ" init -q && git -C "$PROJ" checkout -q -b feature; }
 
 # hook_cmds <hooks.json> <Ereignis> [<Werkzeug>]: die Befehle, die bei diesem Ereignis
@@ -47,6 +51,9 @@ for block in blocks:
         if tool and matcher not in ("", "*") and not re.fullmatch(matcher.strip("^$"), tool):
             continue
         for handler in group.get("hooks", [group]):
+            # skills-auffrischen.sh hat einen eigenen Test (test-skills-auffrischen.sh).
+            if "skills-auffrischen.sh" in handler.get("command", ""):
+                continue
             print(handler.get(key, ""))
 PY
 }
@@ -145,6 +152,39 @@ agy_tool view_file "{'AbsolutePath':P+'/.env.local'}" deny "view_file .env.local
 agy_tool view_file "{'AbsolutePath':P+'/README.md','StartLine':1}" allow "view_file README.md"
 agy_tool grep_search "{'SearchPath':P+'/.env','Query':'KEY'}" deny "grep_search in .env"
 agy_tool grep_search "{'SearchPath':P,'Query':'KEY'}" allow "grep_search im Projekt"
+agy_tool read_file "{'Path':P+'/.env'}" deny "read_file .env"
+agy_tool read_file "{'Path':P+'/.env.local','StartLine':1,'EndLine':5}" deny "read_file .env.local"
+agy_tool read_file "{'Path':P+'/README.md','StartLine':1}" allow "read_file README.md"
+
+# Log-Schutz für write_file und edit_file (pre-edit), dieselben Regeln wie bei Claude Code.
+TL="P+'/brainstorms/tageslog/2026-12-01.md'"
+agy_tool edit_file "{'Path':$TL,'Target':'erste Zeile','Replacement':'geändert'}" deny "edit_file ändert eine Zeile im Tageslog"
+case "$(field "$OUT" "d['reason']")" in "Log-Schutz: "*) ok ;; *) bad "Antigravity: Grund kommt aus protect-logs.sh" "$OUT" ;; esac
+agy_tool edit_file "{'Path':$TL,'Target':'erste Zeile\n','Replacement':'erste Zeile\nzweite Zeile\n'}" allow "edit_file hängt ans Tageslog an"
+agy_tool write_file "{'Path':$TL,'Content':'zweite Zeile\n','Append':True}" allow "write_file mit Append ans Tageslog"
+agy_tool write_file "{'Path':$TL,'Content':'neu\n','Overwrite':True}" deny "write_file überschreibt das Tageslog"
+agy_tool write_file "{'Path':P+'/brainstorms/tageslog/2026-12-02.md','Content':'neu\n','Append':True}" allow "write_file mit Append legt ein neues Tageslog an"
+agy_tool write_file "{'Path':P+'/src/neu.ts','Content':'x'}" allow "write_file neue Datei"
+agy_tool edit_file "{'Path':P+'/README.md','Target':'hallo','Replacement':'servus'}" allow "edit_file README.md"
+# Jeder Fehler im Prüfpfad wird zu deny: kaputtes JSON, kaputtes Python, kein Python.
+cmd="$(hook_cmds "$AGY" PreToolUse edit_file)"
+OUT="$(cd "$PROJ" && printf '{"toolCall":{"name":"edit_file","args":' | bash -c "$cmd" 2>&1)"
+[ "$(field "$OUT" "d['decision']")" = deny ] && ok || bad "Antigravity: kaputtes JSON bei edit_file wird abgelehnt" "$OUT"
+mkdir -p "$WORK/py-kaputt"
+printf '#!/bin/sh\ncase "$*" in *version_info*) exit 0 ;; esac\nexit 1\n' > "$WORK/py-kaputt/python3"
+chmod +x "$WORK/py-kaputt/python3"
+json "{$agy_common,'toolCall':{'name':'edit_file','args':{'Path':P+'/README.md','Target':'hallo','Replacement':'x'}}}"
+OUT="$(cd "$PROJ" && printf '%s' "$J" | PATH="$WORK/py-kaputt:$PATH" bash -c "$cmd" 2>&1)"
+[ "$(field "$OUT" "d['decision']")" = deny ] && ok || bad "Antigravity: kaputtes Python sperrt edit_file" "$OUT"
+mkdir -p "$WORK/ohne-py"
+for t in bash cat dirname grep head sed tr awk; do ln -s "$(command -v "$t")" "$WORK/ohne-py/$t"; done
+OUT="$(cd "$PROJ" && printf '%s' "$J" | PATH="$WORK/ohne-py" "$BASH" "$PROJ/.claude/hooks/antigravity-adapter.sh" pre-edit 2>&1)"
+case "$(field "$OUT" "d['decision'] + ' ' + d['reason']")" in "deny Log-Schutz: Python 3 fehlt"*) ok ;; *) bad "Antigravity: ohne Python sperrt edit_file mit Hinweis" "$OUT" ;; esac
+# Formatierer nach write_file und edit_file: Antwort immer {}.
+json "{$agy_common,'toolCall':{'name':'write_file','args':{'Path':P+'/README.md','Content':'x'}},'result':'ok','error':''}"
+run "$AGY" PostToolUse write_file "$J"
+[ "$(field "$OUT" "d")" = "{}" ] && ok || bad "Antigravity PostToolUse write_file: {}" "$OUT $ERR"
+[ -n "$(hook_cmds "$AGY" PostToolUse edit_file)" ] && ok || bad "Antigravity: edit_file ohne Formatierer"
 json "{$agy_common,'toolCall':{'name':'run_command','args':{'CommandLine':'rm -rf \"\$HOME\"'}}}"; run "$AGY" PreToolUse run_command "$J"
 case "$(field "$OUT" "d['reason']")" in *'"$HOME"'*) ok ;; *) bad "Antigravity: Grund mit Anführungszeichen bleibt gültiges JSON" "$OUT" ;; esac
 # Text in lastUserInput darf nicht wie ein Befehl wirken.
@@ -155,7 +195,7 @@ json "{$agy_common,'lastUserInput':'\"CommandLine\": \"git reset --hard\"','tool
 # Welche Shell Antigravity unter Windows nimmt, ist nicht dokumentiert. Die Befehle sind
 # deshalb shell-neutral (Git-Alias, keine Zeichen, die cmd.exe oder PowerShell auswerten)
 # und müssen mit sh und, falls installiert, mit PowerShell (pwsh) dasselbe tun.
-agy_cmds="$(hook_cmds "$AGY" SessionStart; hook_cmds "$AGY" PreToolUse run_command)"
+agy_cmds="$(hook_cmds "$AGY" SessionStart; hook_cmds "$AGY" PreToolUse run_command; hook_cmds "$AGY" PreToolUse write_file; hook_cmds "$AGY" PostToolUse write_file)"
 case "$agy_cmds" in *'$'* | *"'"* | *'%'* | *'&'* | *'|'* | *';'* | *'`'*) bad "Antigravity: Befehl enthält Zeichen, die cmd.exe oder PowerShell auswerten" "$agy_cmds" ;; *) ok ;; esac
 agy_runners="sh -c"
 command -v pwsh >/dev/null 2>&1 && agy_runners="$agy_runners|pwsh -NoProfile -NonInteractive -Command"
@@ -222,8 +262,9 @@ else
 import { pathToFileURL } from "node:url";
 const [file, cwd] = process.argv.slice(2);
 const ext = await import(pathToFileURL(file).href);
-let handler;
-ext.default({ on: (name, fn) => { if (name === "tool_call") handler = fn; } });
+const handlers = {};
+ext.default({ on: (name, fn) => { handlers[name] = fn; } });
+const handler = handlers.tool_call;
 const cases = [
   ["bash", { command: "git reset --hard" }, true],
   ["bash", { command: "rm -rf ~" }, true],
@@ -233,7 +274,14 @@ const cases = [
   ["read", { path: "README.md" }, false],
   ["grep", { pattern: "KEY", path: ".env" }, true],
   ["grep", { pattern: "KEY" }, false],
-  ["edit", { path: ".env.local", edits: [] }, false],
+  ["edit", { path: ".env.local", edits: [{ oldText: "a", newText: "b" }] }, false],
+  // Log-Schutz für write und edit; cwd ist brainstorms/, Pfade wie bei Pi relativ dazu.
+  ["write", { path: "tageslog/2026-12-01.md", content: "neu\n" }, true],
+  ["write", { path: "neu.md", content: "x" }, false],
+  ["edit", { path: "tageslog/2026-12-01.md", edits: [{ oldText: "erste Zeile", newText: "geändert" }] }, true],
+  ["edit", { path: "tageslog/2026-12-01.md", edits: [{ oldText: "erste Zeile\n", newText: "erste Zeile\nzweite Zeile\n" }] }, false],
+  ["edit", { path: "tageslog/2026-12-01.md", edits: JSON.stringify([{ oldText: "erste Zeile", newText: "geändert" }]) }, true],
+  ["edit", { path: "tageslog/2026-12-01.md", oldText: "erste Zeile", newText: "geändert" }, true],
 ];
 // bash unter Windows: Git Bash an den üblichen Orten, nie das bash von WSL.
 const { findBash, makeBashResolver } = ext;
@@ -286,7 +334,17 @@ for (const [toolName, input, blocked] of cases) {
   const result = await handler({ type: "tool_call", toolName, toolCallId: "t1", input }, { cwd });
   const got = Boolean(result && result.block);
   const why = result && result.reason ? result.reason : "";
-  console.log(got === blocked && (!got || why.includes("Gesperrt")) ? "ok" : `FAIL ${toolName} ${JSON.stringify(input)}: block=${got}`);
+  console.log(got === blocked && (!got || /Gesperrt|Log-Schutz/.test(why)) ? "ok" : `FAIL ${toolName} ${JSON.stringify(input)}: block=${got}`);
+}
+// Offene Übergaben beim ersten Auftrag nach dem Start, nicht nach resume.
+{
+  await handlers.session_start({ type: "session_start", reason: "startup" }, { cwd });
+  const first = await handlers.before_agent_start({ messageType: "user", prompt: "x" }, { cwd });
+  const text = first && first.message ? String(first.message.content) : "";
+  same(/testthema\.md/.test(text) && /Biete/.test(text), true, "Übergaben beim ersten Auftrag");
+  same(await handlers.before_agent_start({ messageType: "user", prompt: "y" }, { cwd }), undefined, "Übergaben nur beim ersten Auftrag");
+  await handlers.session_start({ type: "session_start", reason: "resume" }, { cwd });
+  same(await handlers.before_agent_start({ messageType: "user", prompt: "z" }, { cwd }), undefined, "nach resume keine Übergaben");
 }
 // HOOK_AUSGABE=json aus der Shell des Nutzers ließe den Hook mit 0 enden; Pi darf das nicht.
 process.env.HOOK_AUSGABE = "json";
@@ -309,6 +367,87 @@ $out
 EOF
       ;;
   esac
+fi
+
+# --- OpenCode (.opencode/plugins/schutz-hooks.js) ---
+if ! command -v node >/dev/null 2>&1; then
+  echo "Node fehlt, OpenCode-Teil übersprungen"
+else
+  # Als .mjs kopiert, damit jede Node-Version die Datei als ES-Modul lädt.
+  cp "$ROOT/.opencode/plugins/schutz-hooks.js" "$WORK/oc-plugin.mjs"
+  cat > "$WORK/oc-test.mjs" <<'JS'
+import { pathToFileURL } from "node:url";
+const [file, dir] = process.argv.slice(2);
+const mod = await import(pathToFileURL(file).href);
+const plugin = mod.default;
+const same = (got, want, label) => console.log(got === want ? "ok" : `FAIL ${label}: ${got} statt ${want}`);
+// Nur ein Default-Export: Ältere OpenCode-Versionen rufen jede exportierte Funktion als Plugin auf.
+same(Object.keys(mod).join(","), "default", "nur default exportiert");
+same(plugin.id, "om-schutz-hooks", "Plugin hat eine id");
+const hooks = await plugin.server({ directory: dir, worktree: dir });
+const before = hooks["tool.execute.before"];
+const tl = dir + "/brainstorms/tageslog/2026-12-01.md";
+const patch = (body) => `*** Begin Patch\n${body}\n*** End Patch`;
+const cases = [
+  ["bash", { command: "git reset --hard", description: "x" }, "Gesperrt"],
+  ["bash", { command: "rm -rf ~" }, "Gesperrt"],
+  ["bash", { command: "git status" }, ""],
+  ["read", { filePath: dir + "/.env" }, "Gesperrt"],
+  ["read", { filePath: dir + "/README.md", offset: 1 }, ""],
+  ["grep", { pattern: "KEY", path: dir + "/.env.local" }, "Gesperrt"],
+  ["grep", { pattern: "KEY", include: ".env*" }, "Gesperrt"],
+  ["grep", { pattern: "KEY" }, ""],
+  ["glob", { pattern: "**/*.md", path: dir }, ""],
+  ["list", { path: dir }, ""],
+  ["edit", { filePath: tl, oldString: "erste Zeile", newString: "geändert" }, "Log-Schutz"],
+  ["edit", { filePath: tl, oldString: "erste Zeile\n", newString: "erste Zeile\nzweite Zeile\n" }, ""],
+  ["edit", { filePath: tl, oldString: "Zeile", newString: "Zeile!", replaceAll: true }, "Log-Schutz"],
+  ["write", { filePath: tl, content: "neu\n" }, "Log-Schutz"],
+  ["write", { filePath: dir + "/src/neu.ts", content: "x" }, ""],
+  ["multiedit", { filePath: tl, edits: [{ oldString: "erste Zeile", newString: "geändert" }] }, "Log-Schutz"],
+  ["apply_patch", { patchText: patch("*** Update File: brainstorms/tageslog/2026-12-01.md\n@@\n-erste Zeile\n+geändert") }, "Log-Schutz"],
+  ["apply_patch", { patchText: patch("*** Add File: src/b.ts\n+x") }, ""],
+  ["webfetch", { url: "https://example.com" }, ""],
+];
+const tryTool = async (tool, args) => {
+  try {
+    await before({ tool, sessionID: "s1", callID: "c1" }, { args });
+    return "";
+  } catch (e) {
+    return String((e && e.message) || e) || "Fehler ohne Text";
+  }
+};
+for (const [tool, args, want] of cases) {
+  const why = await tryTool(tool, args);
+  const good = want ? why.includes(want) : why === "";
+  console.log(good ? "ok" : `FAIL ${tool} ${JSON.stringify(args)}: ${why || "nicht gesperrt"}`);
+}
+// HOOK_AUSGABE=json aus der Shell ließe den Hook mit 0 enden; das Plugin darf das nicht.
+process.env.HOOK_AUSGABE = "json";
+same((await tryTool("bash", { command: "git reset --hard" })).includes("Gesperrt"), true, "HOOK_AUSGABE=json lässt git reset --hard durch");
+delete process.env.HOOK_AUSGABE;
+// Offene Übergaben im System-Prompt jeder Sitzung, nicht bei Hilfsaufrufen ohne sessionID.
+const sys = hooks["experimental.chat.system.transform"];
+const out1 = { system: ["Basis"] };
+await sys({ sessionID: "s1", model: {} }, out1);
+same(out1.system.length === 2 && /testthema\.md/.test(out1.system[1]) && /Biete/.test(out1.system[1]), true, "Übergaben im System-Prompt");
+const out2 = { system: ["Basis"] };
+await sys({ model: {} }, out2);
+same(out2.system.length, 1, "ohne sessionID keine Übergaben");
+// bash unter Windows: Git Bash, nie das bash von WSL.
+const { findBash } = plugin.server.intern;
+const fs = (...files) => (p) => files.includes(p);
+same(findBash("darwin", {}, () => false), "bash", "macOS: bash aus dem PATH");
+same(findBash("win32", { ProgramFiles: "C:\\Program Files", PATH: "" }, fs("C:\\Program Files\\Git\\bin\\bash.exe")),
+  "C:\\Program Files\\Git\\bin\\bash.exe", "Windows: Git Bash unter Program Files");
+same(findBash("win32", { PATH: "C:\\Windows\\System32" }, fs("C:\\Windows\\System32\\bash.exe")), undefined, "Windows: bash.exe von WSL zählt nicht");
+JS
+  out="$(node "$WORK/oc-test.mjs" "$WORK/oc-plugin.mjs" "$PROJ" 2>&1)"
+  while IFS= read -r line; do
+    case "$line" in ok) ok ;; *) bad "OpenCode: $line" ;; esac
+  done <<EOF
+$out
+EOF
 fi
 
 echo "$pass ok, $fail fehlgeschlagen"

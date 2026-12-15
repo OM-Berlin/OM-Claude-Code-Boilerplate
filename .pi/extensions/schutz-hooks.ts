@@ -1,6 +1,15 @@
 // Pi-Erweiterung: Vor jedem Aufruf von bash, powershell, read und grep fragt sie
-// denselben Hook wie Claude Code (.claude/hooks/block-dangerous-commands.sh) und
-// sperrt, was er sperrt. Eigene Regeln stehen hier keine.
+// denselben Hook wie Claude Code (.claude/hooks/block-dangerous-commands.sh), vor write
+// und edit den Log-Schutz (.claude/hooks/protect-logs.sh), und sperrt, was er sperrt.
+// Beim ersten Auftrag einer neuen Sitzung gibt sie die offenen Übergaben
+// (.claude/hooks/list-recent-handoffs.sh mit HANDOFF_AGENT=pi) als Nachricht in den
+// Kontext. Eigene Regeln stehen hier keine.
+//
+// Pi -> Claude Code:
+//   write { path, content }                 -> Write { file_path, content }
+//   edit  { path, edits: [{ oldText, newText }] } -> MultiEdit { file_path, edits: [{ old_string, new_string }] }
+//   Ältere Formen von edit (edits als JSON-Text, ein einzelnes Objekt, oldText und newText
+//   oben) werden wie bei Pi selbst in die Liste übernommen.
 //
 // Pi lädt die Datei nur, wenn Sie dem Ordner vertrauen (Frage beim Start oder /trust).
 // Sie braucht keine Pakete, nur Node und bash. Unter Windows sucht sie Git Bash an den
@@ -13,6 +22,8 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve, win32 } from "node:path";
 
 const HOOK = join(".claude", "hooks", "block-dangerous-commands.sh");
+const LOG_HOOK = join(".claude", "hooks", "protect-logs.sh");
+const HANDOFF_HOOK = join(".claude", "hooks", "list-recent-handoffs.sh");
 const BLOCKED_EXIT = 2;
 
 // Ordner, in denen bash.exe ein Starter für WSL ist (versteht keine Windows-Pfade).
@@ -81,6 +92,35 @@ export function claudePayload(toolName: string, input: Record<string, unknown>):
   return JSON.stringify({ tool_name: tool[0], tool_input: { [tool[2]]: value } });
 }
 
+// Die Änderungen eines edit-Aufrufs als Liste für MultiEdit.
+function piEdits(input: Record<string, unknown>): unknown[] {
+  let edits: unknown = input.edits;
+  if (typeof edits === "string") {
+    try {
+      edits = JSON.parse(edits);
+    } catch {
+      edits = [];
+    }
+  }
+  if (edits && typeof edits === "object" && !Array.isArray(edits)) edits = [edits];
+  const list: unknown[] = Array.isArray(edits) ? [...edits] : [];
+  if (typeof input.oldText === "string" && typeof input.newText === "string") list.push({ oldText: input.oldText, newText: input.newText });
+  return list.map((e: any) => (e && typeof e === "object" ? { old_string: e.oldText, new_string: e.newText } : e));
+}
+
+// Welcher Hook prüft den Aufruf, und mit welchem JSON (wie bei Claude Code)? Sonst undefined.
+export function hookCall(toolName: string, input: Record<string, unknown>, cwd: string): { hook: string; payload: string } | undefined {
+  if ((toolName === "write" || toolName === "edit") && input && typeof input.path === "string") {
+    const toolInput = toolName === "write"
+      ? { file_path: input.path, content: input.content }
+      : { file_path: input.path, edits: piEdits(input) };
+    const tool_name = toolName === "write" ? "Write" : "MultiEdit";
+    return { hook: LOG_HOOK, payload: JSON.stringify({ tool_name, cwd: resolve(cwd), tool_input: toolInput }) };
+  }
+  const payload = claudePayload(toolName, input);
+  return payload ? { hook: HOOK, payload } : undefined;
+}
+
 export function findRoot(start: string): string | undefined {
   for (let dir = resolve(start); ; dir = dirname(dir)) {
     if (existsSync(join(dir, HOOK))) return dir;
@@ -89,8 +129,8 @@ export function findRoot(start: string): string | undefined {
 }
 
 // Pfad zum Hook. Git Bash versteht C:/Pfad mit Schrägstrichen sicherer als Rückwärtsstriche.
-export function hookPath(root: string): string {
-  return join(root, HOOK).replace(/\\/g, "/");
+export function hookPath(root: string, hook: string = HOOK): string {
+  return join(root, hook).replace(/\\/g, "/");
 }
 
 // Austauschbar nur für die Tests (Windows-Zweig ohne Windows prüfen).
@@ -98,23 +138,49 @@ type Deps = { bash?: () => string | undefined; spawn?: typeof spawnSync };
 
 // Gibt den Grund zurück, wenn der Hook sperrt, sonst undefined.
 export function check(cwd: string, toolName: string, input: Record<string, unknown>, deps: Deps = {}): string | undefined {
-  const payload = claudePayload(toolName, input);
-  const root = payload ? findRoot(cwd) : undefined;
-  if (!payload || !root) return undefined;
+  const call = hookCall(toolName, input, cwd);
+  const root = call ? findRoot(cwd) : undefined;
+  if (!call || !root) return undefined;
   const bash = (deps.bash ?? resolveBash)();
   if (!bash) return undefined;
-  const run = (deps.spawn ?? spawnSync)(bash, [hookPath(root)], {
-    input: payload,
+  const run = (deps.spawn ?? spawnSync)(bash, [hookPath(root, call.hook)], {
+    input: call.payload,
     encoding: "utf8",
     timeout: 10000,
     // HOOK_AUSGABE=json aus der Shell ließe den Hook mit 0 enden: Pi braucht den Exitcode.
     env: { ...process.env, CLAUDE_PROJECT_DIR: root, HOOK_AUSGABE: "" },
   });
   if (run.status !== BLOCKED_EXIT) return undefined;
-  return (run.stderr || "").trim() || "Gesperrt vom Hook block-dangerous-commands.sh";
+  return (run.stderr || "").trim() || `Gesperrt vom Hook ${call.hook.split(/[\\/]/).pop()}`;
+}
+
+// Liste der offenen Übergaben (leer: keine oder der Hook fehlt).
+export function handoffs(cwd: string, deps: Deps = {}): string {
+  const root = findRoot(cwd);
+  const bash = root ? (deps.bash ?? resolveBash)() : undefined;
+  if (!root || !bash) return "";
+  const run = (deps.spawn ?? spawnSync)(bash, [hookPath(root, HANDOFF_HOOK)], {
+    input: "",
+    encoding: "utf8",
+    timeout: 10000,
+    env: { ...process.env, CLAUDE_PROJECT_DIR: root, HANDOFF_AGENT: "pi" },
+  });
+  return run.status === 0 ? (run.stdout || "").trim() : "";
 }
 
 export default function (pi: any) {
+  // Nur nach einem echten Start oder /new, nicht nach resume, fork oder reload (Kontext ist da).
+  let handoffOffen = false;
+  pi.on("session_start", async (event: any) => {
+    handoffOffen = event?.reason === "startup" || event?.reason === "new";
+  });
+  pi.on("before_agent_start", async (_event: any, ctx: any) => {
+    if (!handoffOffen) return undefined;
+    handoffOffen = false;
+    const text = handoffs(ctx?.cwd ?? process.cwd());
+    if (!text) return undefined;
+    return { message: { customType: "om-handoffs", content: text, display: true } };
+  });
   pi.on("tool_call", async (event: any, ctx: any) => {
     const reason = check(ctx?.cwd ?? process.cwd(), event.toolName, event.input);
     if (reason) return { block: true, reason };

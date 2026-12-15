@@ -10,6 +10,16 @@
             "statusMessage": "Offene Übergaben werden gesucht"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd); bash \"$ROOT/.claude/hooks/skills-auffrischen.sh\"",
+            "commandWindows": "git -c \"alias.om-hook=!bash .claude/hooks/skills-auffrischen.sh\" om-hook",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PreToolUse": [

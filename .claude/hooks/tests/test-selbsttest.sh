@@ -2,7 +2,7 @@
 # Tests für selbsttest.sh: Er meldet "alles in Ordnung", wenn die Hooks laufen, und nennt
 # sonst das Problem samt Abhilfe (Windows-Zeilenenden, kaputter Hook, fehlendes Python).
 # Der Skill-Stand (om-skills.sh check --profil kunde) erscheint als Warnung, nie als Fehler; getestet
-# mit einer Attrappe codex, eigenem HOME und eigenem CODEX_HOME (nie das echte ~/.codex).
+# mit einer Attrappe codex und eigenem HOME (nie das echte ~/.agents oder ~/.codex).
 # Lauf: bash .claude/hooks/tests/test-selbsttest.sh
 set -uo pipefail
 unset OM_SCHUTZ_HOOK
@@ -90,14 +90,11 @@ S="$SSTATE"
   printf '{"installed":['
   [ -s "$S/plugin" ] && printf '{"pluginId":"mattpocock-skills@mattpocock","installed":true,"enabled":true}'
   printf '],"available":[]}\n'; exit 0; }
-[ "$1 $2 $3" = "plugin marketplace list" ] && {
-  printf '{"marketplaces":['
-  [ -s "$S/mkt" ] && printf '{"name":"mattpocock","root":"/x","marketplaceSource":{"sourceType":"git","source":"https://github.com/mattpocock/skills.git"}}'
-  printf ']}\n'; exit 0; }
 exit 0
 FAKE
 chmod +x "$SBIN/codex"
-PIN="$(sed -n 's/.*"ref": "\([0-9a-f]\{40\}\)".*/\1/p' "$ROOT/.claude/settings.json" | head -n 1)"
+# Die 27 Skills aus Matts plugin.json (Stand 1.3.2), unabhängig vom Skript aufgeschrieben.
+MATT="ask-matt diagnosing-bugs grill-with-docs triage improve-codebase-architecture setup-matt-pocock-skills tdd to-spec to-tickets wayfinder implement implement-spec prototype research domain-modeling codebase-design code-review pr retro wizard grill-me grilling handoff teach to-questionnaire wait-what writing-for-agents"
 skillkit() { # skillkit <name> <fertig|leer>: Kit mit Prüfskript, Skill-Kopien und Zustand der Attrappe
   local d="$WORK/$1"
   kit "$d"
@@ -106,8 +103,7 @@ skillkit() { # skillkit <name> <fertig|leer>: Kit mit Prüfskript, Skill-Kopien 
   cp -R "$ROOT/.claude/skills" "$d/.claude/skills"; cp -R "$ROOT/.agents/skills" "$d/.agents/skills"
   mkdir -p "$WORK/$1-state" "$WORK/$1-home/.codex"
   if [ "$2" = fertig ]; then
-    echo x > "$WORK/$1-state/mkt"; echo x > "$WORK/$1-state/plugin"
-    printf '[marketplaces.mattpocock]\nsource = "https://github.com/mattpocock/skills.git"\nref = "%s"\n' "$PIN" > "$WORK/$1-home/.codex/config.toml"
+    for s in $MATT; do mkdir -p "$WORK/$1-home/.agents/skills/$s"; echo x > "$WORK/$1-home/.agents/skills/$s/SKILL.md"; done
   fi
 }
 skilllauf() { # skilllauf <name>: setzt OUT und RC, nur mit Attrappe codex und eigenem Home
@@ -116,10 +112,14 @@ skilllauf() { # skilllauf <name>: setzt OUT und RC, nur mit Attrappe codex und e
 }
 skillkit sk-leer leer; skilllauf sk-leer
 [ "$RC" = 0 ] && ok || bad "Skills fehlen: Selbsttest muss grün bleiben (Exitcode $RC)" "$OUT"
-case "$OUT" in *"WARNUNG"*"Basis-Skills"*"install --profil kunde --programm codex"*) ok ;; *) bad "Skills fehlen: Warnung mit Installationsbefehl fehlt" "$OUT" ;; esac
+case "$OUT" in *"WARNUNG"*"Basis-Skills"*"install --profil kunde --programm agenten"*) ok ;; *) bad "Skills fehlen: Warnung mit Installationsbefehl fehlt" "$OUT" ;; esac
 case "$OUT" in *FEHLER*) bad "Skills fehlen: darf kein FEHLER sein" "$OUT" ;; *) ok ;; esac
 skillkit sk-voll fertig; skilllauf sk-voll
 [ "$RC" = 0 ] && case "$OUT" in *"alle Basis-Skills da"*) true ;; *) false ;; esac && ok || bad "Skills da: Meldung 'alle Basis-Skills da' fehlt" "$OUT"
+# Matts Skills zusätzlich als Codex-Plugin: Warnung "doppelt" mit Befehl zum Entfernen, weiter grün.
+skillkit sk-doppelt fertig; echo x > "$WORK/sk-doppelt-state/plugin"; skilllauf sk-doppelt
+[ "$RC" = 0 ] && case "$OUT" in *"WARNUNG"*"doppelt"*"codex plugin remove mattpocock-skills@mattpocock"*) true ;; *) false ;; esac \
+  && ok || bad "Skills doppelt: Warnung mit Befehl zum Entfernen fehlt" "$OUT"
 # Ohne das Prüfskript: Hinweis, kein Fehler.
 kit "$WORK/ohne-skript"; lauf "$WORK/ohne-skript"
 [ "$RC" = 0 ] && ok || bad "ohne om-skills.sh: Exitcode $RC statt 0" "$OUT"

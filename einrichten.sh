@@ -10,14 +10,15 @@
 #   3. Git beginnt eine eigene Geschichte für dieses Projekt (erster Commit)
 #   4. es wird geprüft, dass .env.local nie hochgeladen wird
 #   5. die Hooks werden mit ihren Tests geprüft (wenn Python 3 da ist)
-#   6. die Basis-Skills werden geprüft (Claude Code und Codex, Profil kunde). Fehlen sie in
-#      Codex, fragt das Skript, ob es sie dort installieren soll (Antwort aus dem Terminal;
-#      ohne Terminal oder bei "n" nennt es nur den Befehl)
+#   6. die Basis-Skills werden geprüft (Claude Code, Codex, Antigravity, Pi, OpenCode; Profil
+#      kunde). Fehlen die Skills von Matt Pocock im gemeinsamen Ordner ~/.agents/skills, den
+#      Codex, Antigravity, Pi und OpenCode lesen, fragt das Skript, ob es sie dort installieren
+#      soll (Antwort aus dem Terminal; ohne Terminal oder bei "n" nennt es nur den Befehl)
 #   Danach prüft das Skript noch, ob Ihr Claude Code neu genug für die Skills von
 #   Matt Pocock ist (ab 2.1.324), und warnt sonst; abgebrochen wird deshalb nicht.
 #
 # Globale Einstellungen auf Ihrem Rechner fasst das Skript nicht an, außer Sie antworten bei
-# Schritt 6 mit "j": Dann trägt es die Skills in Ihre Codex-Einstellungen im Benutzerordner ein.
+# Schritt 6 mit "j": Dann legt es die Skills in Ihrem Benutzerordner unter ~/.agents/skills ab.
 # Tests: bash .claude/hooks/tests/test-einrichten.sh
 # Läuft gefahrlos mehrfach: Vorhandenes wird nicht überschrieben.
 # =========================================================================
@@ -103,8 +104,8 @@ else
   echo "  [5/6] Hook-Tests übersprungen, weil Python 3 fehlt (gesucht: python3, python, py -3). Die Handoff-Hooks bleiben dann still."
 fi
 
-# 6. Skills prüfen (Claude Code und Codex). Der Aufruf liest nur; installiert wird nur nach "j".
-skills_befehl="bash .claude/scripts/om-skills.sh install --profil kunde --programm codex"
+# 6. Skills prüfen (alle fünf Programme). Der Aufruf liest nur; installiert wird nur nach "j".
+skills_befehl="bash .claude/scripts/om-skills.sh install --profil kunde --programm agenten"
 if [ ! -f .claude/scripts/om-skills.sh ]; then
   echo "  [6/6] Skill-Prüfung übersprungen, weil .claude/scripts/om-skills.sh fehlt."
 else
@@ -115,22 +116,23 @@ else
   else
     echo "  [6/6] Nicht alle Basis-Skills sind da:"
     printf '%s\n' "$skills_out" | sed 's/^/        /'
-    if command -v codex >/dev/null 2>&1 && printf '%s\n' "$skills_out" | grep -q '^Codex  mattpocock-skills.*fehlt'; then
+    # Anbieten nur, wenn Matts Skills im gemeinsamen Ordner fehlen (nicht bei fehlenden Projektkopien).
+    if printf '%s\n' "$skills_out" | grep '^Agenten  ' | grep -v 'Projektkopie' | grep -q '  fehlt$'; then
       # Antwort aus dem Terminal. EINRICHTEN_TTY ersetzt es nur für die Tests dieses Skripts.
       tty_quelle="${EINRICHTEN_TTY:-/dev/tty}"
       if ! { : <"$tty_quelle"; } 2>/dev/null; then
-        echo "        Kein Terminal für eine Rückfrage. Zum Installieren in Codex: $skills_befehl"
+        echo "        Kein Terminal für eine Rückfrage. Zum Installieren: $skills_befehl"
       else
-        printf '%s' "        Die Skills von Matt Pocock auch in Codex installieren? Das ändert Ihre Codex-Einstellungen im Benutzerordner. [j/N] "
+        printf '%s' "        Die Skills von Matt Pocock für Codex, Antigravity, Pi und OpenCode installieren? Das legt sie in Ihrem Benutzerordner unter ~/.agents/skills ab. [j/N] "
         antwort=""
         { read -r antwort; } 2>/dev/null <"$tty_quelle"
         echo
         case "$antwort" in
           j|J|ja|Ja|JA)
-            bash .claude/scripts/om-skills.sh install --profil kunde --programm codex 2>&1 </dev/null | sed 's/^/        /'
+            bash .claude/scripts/om-skills.sh install --profil kunde --programm agenten 2>&1 </dev/null | sed 's/^/        /'
             echo "        Nachprüfung:"
-            bash .claude/scripts/om-skills.sh check --profil kunde --programm codex 2>&1 </dev/null | sed 's/^/        /' ;;
-          *) echo "        Nicht installiert. Später in Codex nachholen: $skills_befehl" ;;
+            bash .claude/scripts/om-skills.sh check --profil kunde --programm agenten 2>&1 </dev/null | sed 's/^/        /' ;;
+          *) echo "        Nicht installiert. Später nachholen: $skills_befehl" ;;
         esac
       fi
     else
