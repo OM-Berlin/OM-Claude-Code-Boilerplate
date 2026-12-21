@@ -46,6 +46,17 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd); bash \"$ROOT/.claude/hooks/mail-draft-only.sh\"",
+            "commandWindows": "git -c \"alias.om-hook=!bash .claude/hooks/mail-draft-only.sh\" om-hook",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -57,6 +68,41 @@
             "command": "ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd); CLAUDE_PROJECT_DIR=\"$ROOT\" bash \"$ROOT/.claude/hooks/format-after-edit.sh\" codex",
             "commandWindows": "git -c \"alias.om-hook=!bash .claude/hooks/format-after-edit.sh codex\" om-hook",
             "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "^(apply_patch|Bash)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git -c \"alias.om-hook=!bash .claude/hooks/lifecycle.sh codex\" om-hook",
+            "timeout": 10,
+            "commandWindows": "git -c \"alias.om-hook=!bash .claude/hooks/lifecycle.sh codex\" om-hook"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git -c \"alias.om-hook=!bash .claude/hooks/lifecycle.sh codex\" om-hook",
+            "timeout": 10,
+            "commandWindows": "git -c \"alias.om-hook=!bash .claude/hooks/lifecycle.sh codex\" om-hook"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git -c \"alias.om-hook=!bash .claude/hooks/lifecycle.sh codex\" om-hook",
+            "timeout": 3,
+            "commandWindows": "git -c \"alias.om-hook=!bash .claude/hooks/lifecycle.sh codex\" om-hook"
           }
         ]
       }

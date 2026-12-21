@@ -1,12 +1,12 @@
-# Startpaket Claude Code
+# Startpaket für Claude Code, Codex und Google Antigravity
 
-Dieses Startpaket ist ein leerer Projektordner mit allem, was ein gutes KI-Projekt von Anfang an braucht: eine kurze Regeldatei für die KI, eine feste Ordnerordnung, eine Übergabe zwischen Sitzungen und ein paar Schutzschalter. Es gehört zum Lehrgang der Akademie Dr. Obladen (Woche 4, Agentic Coding) und ist für Claude Code gebaut. Codex, Google Antigravity, Pi und OpenCode können es mitbenutzen; was jedes Programm kann, steht im Abschnitt „Welches Programm kann was“.
+Dieses Startpaket ist ein leerer Projektordner mit allem, was ein gutes KI-Projekt von Anfang an braucht: eine kurze Regeldatei für die KI, eine feste Ordnerordnung, eine Übergabe zwischen Sitzungen und ein paar Schutzschalter. Es gehört zum Lehrgang der Akademie Dr. Obladen (Woche 4, Agentic Coding) und eignet sich auch für Mitarbeitende der Akademie. Pi und OpenCode können es mitbenutzen, was jedes Programm kann, steht im Abschnitt „Welches Programm kann was“.
 
 Es enthält keinen App-Code, keine Zugangsdaten und keine echten Daten. Alles, was Sie bauen, entsteht in diesem Ordner.
 
 ## Startklar, ohne Befehle zu tippen
 
-Sie tippen keine Befehle. Sie geben Claude Code (oder Codex) einen Auftrag in normaler Sprache, und das Programm richtet den Ordner selbst ein. Am bequemsten geht das in der Desktop-App von Claude im Bereich „Code“.
+Sie tippen keine Befehle. Sie geben Claude Code, Codex oder Google Antigravity einen Auftrag in normaler Sprache, und das Programm richtet den Ordner selbst ein. Am bequemsten geht das in der Desktop-App von Claude im Bereich „Code“.
 
 1. **Ordner holen.** Entpacken Sie das Startpaket mit Doppelklick und geben Sie dem Ordner einen Namen für Ihr Vorhaben, zum Beispiel `abfuhr-erinnerung`. Legen Sie ihn nicht in einen OneDrive- oder Dropbox-Ordner. Die neueste Fassung gibt es immer hier: [https://github.com/OM-Berlin/OM-Claude-Code-Boilerplate](https://github.com/OM-Berlin/OM-Claude-Code-Boilerplate) (grüner Knopf „Code“, dann „Download ZIP“, oder direkt [https://github.com/OM-Berlin/OM-Claude-Code-Boilerplate/archive/refs/heads/main.zip](https://github.com/OM-Berlin/OM-Claude-Code-Boilerplate/archive/refs/heads/main.zip)).
 2. **Ordner öffnen.** Wählen Sie den Ordner in der Desktop-App aus und bestätigen Sie, dass Sie ihm vertrauen. Bietet Claude die Skills `mattpocock-skills` an, bestätigen Sie.
@@ -89,7 +89,7 @@ Ein Hook ist ein kleines Programm, das Claude Code bei einem bestimmten Ereignis
 | `handoff-briefing-gate.sh` | vor jedem Werkzeug | Nach dem bloßen Laden eines Handoffs erlaubt er nur Lese-Werkzeuge. Ihre nächste Nachricht hebt die Sperre auf, damit Claude nicht von selbst mit dem „nächsten Schritt“ loslegt. |
 | `protect-logs.sh` | vor jedem Schreiben (alle fünf Programme) | Er hält Logs und Quellen heil (Abschnitt „Log-Schutz“). |
 | `session-flush.sh` | am Sessionende und vor dem Zusammenfassen des Gesprächs | Er schreibt eine kurze Zusammenfassung ins Tageslog (Abschnitt „Tageslog und reflect“). Nur in Claude Code. |
-| `format-after-edit.sh` | nach jeder Dateiänderung (Claude Code und Antigravity) | Er formatiert die geänderte Datei, wenn das Projekt Prettier (lokal in `node_modules`) oder Ruff (mit `pyproject.toml`) mitbringt. Ohne Formatierer tut er nichts und lädt auch nichts nach. |
+| `format-after-edit.sh` | nach jeder Dateiänderung (Claude Code, Codex und Antigravity) | Er formatiert die geänderte Datei, wenn das Projekt Prettier (lokal in `node_modules`) oder Ruff (mit `pyproject.toml`) mitbringt. Ohne Formatierer tut er nichts und lädt auch nichts nach. |
 
 **Selbst ausprobieren:**
 
@@ -110,15 +110,33 @@ Das ergibt die Sperrmeldung und `Exitcode: 2`. Mit `git status` statt `git reset
 
 Wichtig: Die Hooks sind eine Bremse gegen Versehen, keine Sicherheitsgrenze. Wer will, kommt mit Umwegen daran vorbei. Echte Geheimnisse gehören deshalb gar nicht erst in den Projektordner, sondern nur in `.env.local`.
 
+### Tageslog für Codex und Antigravity
+
+Bei erkannten Dateiänderungen schreibt der Hook am Ende des Arbeitsgangs einen Block nach `brainstorms/tageslog/JJJJ-MM-TT.md`. Antigravity nutzt dafür `Stop`. Codex nutzt zusätzlich `SessionEnd`, falls noch Änderungen offen sind. Der Block enthält die Zahl der Bearbeitungen, gegebenenfalls eine Auswahl versionierter Quellpfade und den Stand der Abschlussprüfung. Der Hook speichert weder Gesprächsinhalte noch Befehle. Reine Gespräche und Schreibzugriffe innerhalb von Shellbefehlen erfasst er nicht. Mit `"sessionFlush": "aus"` in `.om/config.json` lässt sich das Tageslog abschalten.
+
+### Abschlussprüfung und E-Mail-Entwürfe
+
+Claude Code, Codex und Antigravity prüfen beim Abschluss, ob nach der letzten erkannten Codeänderung ein Shellbefehl lief. Fehlt er, fordert der Hook einmal zum Ausführen oder Testen auf. Auch ein fehlgeschlagener Test zählt als Aufruf. Das Ergebnis muss der Agent selbst prüfen. In `.om/config.json` schaltet `"runGate": "aus"` diese Prüfung ab.
+
+Der E-Mail-Hook prüft Werkzeugaufrufe vor der Ausführung. Er sperrt erkannte Versand-, Antwort- und Weiterleitungsbefehle und lässt Entwürfe zu. Versenden übernimmt der Mensch. Für die Prüfung sind Git, Bash und Python 3 erforderlich. Browserklicks, externe Skripte und Programme außerhalb der Hooks können weiterhin Mails auslösen. Der Hook ändert keine Kontoberechtigungen.
+
+In Codex die Projekt-Hooks mit `/hooks` prüfen und freigeben. In Antigravity dem Projekt vertrauen und unter `/hooks` die geladenen Hooks prüfen. Die lokale Funktionsprüfung nutzt ausschließlich simulierte Aufrufe.
+
+```bash
+bash .claude/hooks/tests/test-hook-config.sh
+bash .claude/hooks/tests/test-mail-draft-only.sh
+bash .claude/hooks/tests/test-lifecycle.sh
+```
+
 ## Welches Programm kann was
 
-Das Paket ist für Claude Code gebaut. Die Regeln stehen nur in `CLAUDE.md`. Die anderen Programme lesen zuerst `AGENTS.md`, einen kurzen Zeiger, der sie auffordert, `CLAUDE.md` vollständig zu lesen. Google Antigravity bindet `CLAUDE.md` über die Zeile `@[CLAUDE.md](./CLAUDE.md)` sogar direkt ein.
+Die Regeln stehen nur in `CLAUDE.md`. Die anderen Programme lesen zuerst `AGENTS.md`, einen kurzen Zeiger, der sie auffordert, `CLAUDE.md` vollständig zu lesen. Google Antigravity bindet `CLAUDE.md` über die Zeile `@[CLAUDE.md](./CLAUDE.md)` sogar direkt ein.
 
 | Programm | Skills kommen aus | Schutz-Hooks | Was Sie einmal tun müssen |
 |---|---|---|---|
 | Claude Code | Plugin `mattpocock-skills`, dazu `.claude/skills/` | alle (`.claude/settings.json`) | dem Ordner vertrauen |
-| Codex CLI 0.177.4 | `~/.agents/skills/` und `.agents/skills/` | Übergabe-Liste, Sperre gefährlicher Befehle und des Lesens von `.env`, Log-Schutz (`.codex/hooks.json`) | dem Projekt vertrauen und die Hooks einmal mit `/hooks` bestätigen |
-| Google Antigravity (CLI `agy` 1.5.31) | `~/.agents/skills/` und `.agents/skills/` | dieselben, dazu der Formatierer (`.agents/hooks.json`) | nichts |
+| Codex CLI 0.177.4 | `~/.agents/skills/` und `.agents/skills/` | Übergabe-Liste, Sperre gefährlicher Befehle und des Lesens von `.env`, Log-Schutz, Formatierer, Tageslog, Abschlussprüfung und E-Mail-Schutz (`.codex/hooks.json`) | dem Projekt vertrauen und die Hooks einmal mit `/hooks` bestätigen |
+| Google Antigravity (CLI `agy` 1.5.31) | `~/.agents/skills/` und `.agents/skills/` | wie Codex (`.agents/hooks.json`) | dem Projekt vertrauen und die Hooks prüfen |
 | Pi 1.10.0 | `~/.agents/skills/` und `.agents/skills/` | Übergabe-Liste, Sperre gefährlicher Befehle und des Lesens von `.env`, Log-Schutz (`.pi/extensions/`) | dem Ordner vertrauen (Frage beim Start oder `/trust`) |
 | OpenCode 1.19.6 | `~/.agents/skills/` und `.agents/skills/` | Übergabe-Liste, Sperre gefährlicher Befehle und des Lesens von `.env`, Log-Schutz (`.opencode/plugins/`) | nichts |
 
@@ -134,7 +152,7 @@ npm i -g @earendil-works/pi-coding-agent                      # Pi
 
 Was Sie wissen sollten:
 
-- **Nur in Claude Code:** der Prompt-Wächter, die Schreibsperre nach dem Laden eines Handoffs, das Tageslog am Sitzungsende und die Sperre des Modus ohne Rückfragen.
+- **Nur in Claude Code:** der Prompt-Wächter, die Schreibsperre nach dem Laden eines Handoffs und die Sperre des Modus ohne Rückfragen.
 - **Pi** fragt vor Befehlen nicht nach; es hat kein Berechtigungssystem. Ohne die Freigabe des Ordners lädt Pi die Erweiterung nicht und läuft ganz ohne Schutz. Halten Sie echte Schlüssel aus dem Projektordner heraus, solange Sie Pi benutzen.
 - **Antigravity** lässt einen Befehl durch, wenn ein Hook mit einem Fehler endet. Der Adapter macht deshalb aus jedem Fehler eine Sperre; ohne Python sperrt er jede Dateiänderung.
 - **OpenCode** hängt die Übergabe-Liste über eine Schnittstelle an, die OpenCode als experimentell markiert. Sie kann sich mit einer neuen Version ändern.
@@ -170,7 +188,7 @@ Jede Zeile der Ausgabe nennt Programm, Skill und „da“ oder „fehlt“. Der 
 
 ## Tageslog und reflect
 
-Am Ende jeder Sitzung in Claude Code fasst der Hook `session-flush.sh` das Gespräch in wenigen Sätzen zusammen und hängt sie an die Tagesdatei `brainstorms/tageslog/JJJJ-MM-TT.md` an. Er läuft auch, bevor Claude Code ein langes Gespräch zusammenfasst. Dafür startet er im Hintergrund ein zweites, kurzes Claude; ohne den Befehl `claude` tut er nichts. In den anderen Programmen gibt es diesen Hook nicht.
+Am Ende jeder Sitzung in Claude Code fasst der Hook `session-flush.sh` das Gespräch in wenigen Sätzen zusammen und hängt sie an die Tagesdatei `brainstorms/tageslog/JJJJ-MM-TT.md` an. Er läuft auch, bevor Claude Code ein langes Gespräch zusammenfasst. Dafür startet er im Hintergrund ein zweites, kurzes Claude; ohne den Befehl `claude` tut er nichts.
 
 Die Tageslogs sind Rohmaterial. Der Skill `reflect` macht daraus Wissen: Sagen Sie „reflect“ oder „Tageslog einpflegen“, dann hebt er neue Blöcke in die Wiki-Seiten und, wenn etwas Hartes entschieden wurde, nach `decisions/log.md`. Er läuft nur, wenn Sie ihn rufen.
 
@@ -218,7 +236,7 @@ Die erste Fassung dieses Pakets gab es zum Workshop im September 2026. Für den 
 - **Neuer Schutz-Hook** gegen gefährliche Befehle und gegen das Lesen von `.env`-Dateien.
 - **Neuer Formatier-Hook**, der nur arbeitet, wenn das Projekt einen Formatierer hat.
 - **Übergaben sind Briefings, keine Aufträge.** Ein neuer Hook sperrt nach dem bloßen Laden eines Handoffs alle verändernden Werkzeuge, bis Sie antworten. Die Startliste zeigt nur offene Übergaben, die zuletzt bearbeitete zuerst.
-- **Weniger Ballast.** Der Stop-Hook `run-gate`, die Wiki-Werkzeuge und der Ordner `assets/` sind entfallen.
+- **Weniger Ballast.** Der Ordner `assets/` ist entfallen.
 - **Wiki im offenen Format OKF 0.3** mit Vorlage und Prüfung; Obsidian schreibt normale Markdown-Links.
 - **Übungsdateien** für Dienstag und Donnerstag liegen in `uebungen/`.
 - **Sicherer Standard:** Der Modus ohne Rückfragen ist gesperrt, und `einrichten.sh` prüft die Hooks mit ihren Tests.

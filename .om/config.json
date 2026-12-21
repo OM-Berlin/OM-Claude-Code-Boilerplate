@@ -2,5 +2,6 @@
   "_doc": "Die Schalter sind in der README erklärt (Abschnitt Tageslog und reflect, Abschnitt Log-Schutz, Abschnitt Skills). Hier von Hand ändern.",
   "skillProfil": "kunde",
   "sessionFlush": "an",
-  "skillsAuffrischen": "aus"
+  "skillsAuffrischen": "aus",
+  "runGate": "an"
 }

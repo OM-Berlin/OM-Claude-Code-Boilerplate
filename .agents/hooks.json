@@ -58,5 +58,40 @@
         "timeout": 10
       }
     ]
+  },
+  "mail-draft-only": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git -c \"alias.om-hook=!bash .claude/hooks/mail-draft-only.sh --antigravity\" om-hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "lifecycle": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git -c \"alias.om-hook=!bash .claude/hooks/lifecycle.sh antigravity\" om-hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "git -c \"alias.om-hook=!bash .claude/hooks/lifecycle.sh antigravity\" om-hook",
+        "timeout": 10
+      }
+    ]
   }
 }

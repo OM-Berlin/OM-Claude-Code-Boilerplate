@@ -51,8 +51,8 @@ for block in blocks:
         if tool and matcher not in ("", "*") and not re.fullmatch(matcher.strip("^$"), tool):
             continue
         for handler in group.get("hooks", [group]):
-            # skills-auffrischen.sh hat einen eigenen Test (test-skills-auffrischen.sh).
-            if "skills-auffrischen.sh" in handler.get("command", ""):
+            # Beide Hooks haben eigene Integrationstests. Jeder braucht stdin separat.
+            if any(name in handler.get("command", "") for name in ("skills-auffrischen.sh", "mail-draft-only.sh", "lifecycle.sh")):
                 continue
             print(handler.get(key, ""))
 PY

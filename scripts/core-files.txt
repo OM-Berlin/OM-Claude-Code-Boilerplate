@@ -10,6 +10,11 @@ AGENTS.md
 .gitattributes
 
 # Hooks
+.claude/hooks/lifecycle.py
+.claude/hooks/lifecycle.sh
+.claude/hooks/mail-draft-only.py
+.claude/hooks/mail-draft-only.sh
+.claude/hooks/run-gate.sh
 .claude/hooks/antigravity-adapter.sh
 .claude/hooks/block-dangerous-commands.sh
 .claude/hooks/find-python.sh
@@ -32,6 +37,10 @@ AGENTS.md
 # Tests der Hooks und des Wikis, samt Testlauf und CLAUDE.md-Wächter
 # (Wurzel-Budget des Wächters: optional claude-md-budget.txt, sonst 4000; nicht im Kern)
 .claude/hooks/tests/run-all.sh
+.claude/hooks/tests/test-hook-config.sh
+.claude/hooks/tests/test-lifecycle.sh
+.claude/hooks/tests/test-mail-draft-only.sh
+.claude/hooks/tests/test-run-gate.sh
 .claude/hooks/tests/test-claude-md-guard.sh
 .claude/hooks/tests/test-prompt-ballast.sh
 .claude/hooks/tests/test-run-all.sh
