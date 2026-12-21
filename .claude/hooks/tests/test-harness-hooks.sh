@@ -127,6 +127,20 @@ for RUNNER in "${win_list[@]}"; do
 done
 unset RUNNER
 
+# Echte Hook-Befehle mit einem lokalen Prettier, der nur Dateinamen protokolliert.
+mkdir -p "$PROJ/node_modules/.bin" "$PROJ/src" "$PROJ/wiki"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "${!#}" | sed "s#^.*/src/#src/#" >> formatiert' > "$PROJ/node_modules/.bin/prettier"
+chmod +x "$PROJ/node_modules/.bin/prettier"
+touch "$PROJ/src/a.ts" "$PROJ/src/ä b.ts" "$PROJ/wiki/log.md" "$WORK/fremd.ts"
+ln -s "$WORK/fremd.ts" "$PROJ/src/link.ts"
+patch='*** Begin Patch\n*** Add File: a.ts\n+neu\n*** Update File: alt.ts\n*** Move to: ä b.ts\n@@\n-alt\n+neu\n*** Delete File: weg.ts\n*** Add File: link.ts\n+x\n*** Add File: '
+json "{$codex_common,'cwd':P+'/src','hook_event_name':'PostToolUse','tool_name':'apply_patch','tool_input':{'command':'$patch'+P+'/wiki/log.md\n+x\n*** End Patch'}}"
+for feld in command commandWindows; do
+  : > "$PROJ/formatiert"
+  HOOK_FIELD="$feld" run "$CODEX" PostToolUse apply_patch "$J"
+  [ "$RC" = 0 ] && [ "$(cat "$PROJ/formatiert")" = "$(printf '%s\n' "src/a.ts" "src/ä b.ts")" ] && ok || bad "Codex $feld formatiert nur neue und verschobene Ziele" "$ERR"
+done
+
 # --- Antigravity (.agents/hooks.json) ---
 AGY="$PROJ/.agents/hooks.json"
 agy_common="'conversationId':'ec33ebf9-0cba-4100-8142-c61503f6c587','workspacePaths':[P],'transcriptPath':'/x/transcript.jsonl','artifactDirectoryPath':'/x','modelName':'gemini-3.6-flash-medium'"
@@ -180,6 +194,12 @@ mkdir -p "$WORK/ohne-py"
 for t in bash cat dirname grep head sed tr awk; do ln -s "$(command -v "$t")" "$WORK/ohne-py/$t"; done
 OUT="$(cd "$PROJ" && printf '%s' "$J" | PATH="$WORK/ohne-py" "$BASH" "$PROJ/.claude/hooks/antigravity-adapter.sh" pre-edit 2>&1)"
 case "$(field "$OUT" "d['decision'] + ' ' + d['reason']")" in "deny Log-Schutz: Python 3 fehlt"*) ok ;; *) bad "Antigravity: ohne Python sperrt edit_file mit Hinweis" "$OUT" ;; esac
+: > "$PROJ/formatiert"
+for fehler in "" "failed"; do
+  json "{$agy_common,'cwd':P+'/src','toolCall':{'name':'edit_file','args':{'Path':'ä b.ts'}},'result':{'Path':P+'/README.md'},'error':'$fehler'}"
+  run "$AGY" PostToolUse edit_file "$J"
+done
+[ "$(cat "$PROJ/formatiert")" = "src/ä b.ts" ] && ok || bad "Antigravity formatiert nur das erfolgreiche Ziel aus toolCall.args"
 # Formatierer nach write_file und edit_file: Antwort immer {}.
 json "{$agy_common,'toolCall':{'name':'write_file','args':{'Path':P+'/README.md','Content':'x'}},'result':'ok','error':''}"
 run "$AGY" PostToolUse write_file "$J"

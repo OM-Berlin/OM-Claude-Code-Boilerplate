@@ -44,6 +44,12 @@ try:
 except Exception:
     sys.exit(1)
 sys.exit(0 if isinstance(d, dict) and d.get("skillsAuffrischen") == "an" else 1)' "$ROOT/.om/config.json" >/dev/null 2>&1 || ende
+# Optionaler lokaler Team-Abgleich. Er verwaltet seine eigene Sperre und Frist.
+# Die Vorlage installiert ihn nie in Kundenprojekten.
+spiegel="$HOME/.local/share/om-mirror/refresh"
+if [ -f "$spiegel" ] && [ -x "$spiegel" ] && [ ! -L "$spiegel" ]; then
+  (cd "$HOME" && nohup "$spiegel" --due </dev/null >/dev/null 2>&1) &
+fi
 command -v npx >/dev/null 2>&1 || ende
 
 AGENTS_DIR="${OM_AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"

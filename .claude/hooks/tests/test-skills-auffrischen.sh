@@ -158,5 +158,20 @@ a="$(s "$ROOT/.agents/hooks.json" "[h['command'] for g in d.values() for h in g.
 # Shell-neutral wie die übrigen Einträge: keine Zeichen, die cmd.exe oder PowerShell auswerten.
 case "$w$a" in *'$'* | *'%'* | *'&'* | *'|'* | *';'* | *'`'*) bad "8: Windows-Befehle shell-neutral" "$w $a" ;; *) ok ;; esac
 
+# Der lokale OM-Spiegel läuft unabhängig von der Wochenmarke und von npx.
+neu
+mkdir -p "$H/.local/share/om-mirror"
+printf '#!/bin/sh\necho "$1" >> "$LOGFILE"\n' > "$H/.local/share/om-mirror/refresh"
+chmod +x "$H/.local/share/om-mirror/refresh"
+touch "$(MARKE)"
+hook --json
+for tick in {1..30}; do grep -q '^--due$' "$C/log" && break; sleep 0.1; done
+grep -qx -- '--due' "$C/log" && [ "$OUT" = '{}' ] && ok || bad "OM-Spiegel trotz Wochenmarke"
+printf '{"skillsAuffrischen":"aus"}\n' > "$P/.om/config.json"
+: > "$C/log"
+hook
+sleep 0.3
+[ ! -s "$C/log" ] && ok || bad "OM-Spiegel trotz ausgeschaltetem Schalter"
+
 echo "skills-auffrischen: $pass grün, $fail rot"
 [ "$fail" -eq 0 ]

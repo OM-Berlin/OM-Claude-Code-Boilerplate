@@ -388,15 +388,9 @@ case "${1:-}" in
     echo '{"decision":"allow"}'
     ;;
   post-edit)
-    ziel="$(raw_json Path)"
-    [ -n "$ziel" ] || ziel="$(raw_json TargetFile)"
-    if [ -n "$ziel" ]; then
-      json_decode "$ziel"
-      if [ "$UNREADABLE" = 0 ]; then
-        printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$(json_escape "$DECODED")" |
-          CLAUDE_PROJECT_DIR="$root" bash "$HOOKS/format-after-edit.sh" >/dev/null 2>&1
-      fi
-    fi
+    # Nur die lokale Projektinstallation darf den Formatierer bestimmen.
+    printf '%s' "$payload" | CLAUDE_PROJECT_DIR="${HOOKS%/.claude/hooks}" \
+      bash "$HOOKS/format-after-edit.sh" antigravity >/dev/null 2>&1
     echo '{}'
     ;;
   *)
