@@ -38,13 +38,22 @@ const HANDOFF_HOOK = join(".claude", "hooks", "list-recent-handoffs.sh");
 const BLOCKED_EXIT = 2;
 const MAX_BYTES = 32 * 1024;
 const TIMEOUT_MS = 10000;
-const WSL_DIRS = ["\\windows\\system32", "\\windows\\sysnative", "\\windows\\syswow64", "\\windowsapps"];
+const WSL_DIRS = [
+  "\\windows\\system32",
+  "\\windows\\sysnative",
+  "\\windows\\syswow64",
+  "\\windowsapps",
+];
 
 // Pfad zu einem bash, das die Hook-Skripte ausführen kann, sonst undefined.
 function findBash(platform = process.platform, env = process.env, exists = existsSync) {
   if (platform !== "win32") return "bash";
   const candidates = [];
-  const bases = [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA ? win32.join(env.LOCALAPPDATA, "Programs") : undefined];
+  const bases = [
+    env.ProgramFiles,
+    env["ProgramFiles(x86)"],
+    env.LOCALAPPDATA ? win32.join(env.LOCALAPPDATA, "Programs") : undefined,
+  ];
   for (const base of bases) if (base) candidates.push(win32.join(base, "Git", "bin", "bash.exe"));
   const dirs = (env.PATH ?? env.Path ?? "").split(";").filter(Boolean);
   for (const dir of dirs) {
@@ -54,7 +63,15 @@ function findBash(platform = process.platform, env = process.env, exists = exist
   }
   for (const candidate of candidates) if (exists(candidate)) return candidate;
   for (const dir of dirs) {
-    if (WSL_DIRS.some((wsl) => dir.toLowerCase().replace(/[\\/]+$/, "").endsWith(wsl))) continue;
+    if (
+      WSL_DIRS.some((wsl) =>
+        dir
+          .toLowerCase()
+          .replace(/[\\/]+$/, "")
+          .endsWith(wsl),
+      )
+    )
+      continue;
     const candidate = win32.join(dir, "bash.exe");
     if (exists(candidate)) return candidate;
   }
@@ -67,26 +84,41 @@ const text = (v) => typeof v === "string";
 function hookCall(tool, args, cwd) {
   const a = args && typeof args === "object" ? args : {};
   const gefahr = (tool_name, tool_input) => ({ hook: HOOK, payload: { tool_name, tool_input } });
-  const log = (tool_name, tool_input) => ({ hook: LOG_HOOK, payload: { tool_name, cwd, tool_input } });
+  const log = (tool_name, tool_input) => ({
+    hook: LOG_HOOK,
+    payload: { tool_name, cwd, tool_input },
+  });
   switch (tool) {
     case "bash":
       return text(a.command) ? gefahr("Bash", { command: a.command }) : undefined;
     case "read":
       return text(a.filePath) ? gefahr("Read", { file_path: a.filePath }) : undefined;
     case "grep":
-      return gefahr("Grep", { ...(text(a.path) && { path: a.path }), ...(text(a.include) && { glob: a.include }) });
+      return gefahr("Grep", {
+        ...(text(a.path) && { path: a.path }),
+        ...(text(a.include) && { glob: a.include }),
+      });
     case "glob":
     case "list":
       return text(a.path) ? gefahr("Grep", { path: a.path }) : undefined;
     case "write":
       return log("Write", { file_path: a.filePath, content: a.content });
     case "edit":
-      return log("Edit", { file_path: a.filePath, old_string: a.oldString, new_string: a.newString, replace_all: a.replaceAll === true });
+      return log("Edit", {
+        file_path: a.filePath,
+        old_string: a.oldString,
+        new_string: a.newString,
+        replace_all: a.replaceAll === true,
+      });
     case "multiedit": {
       const edits = Array.isArray(a.edits) ? a.edits : [];
       return log("MultiEdit", {
         file_path: a.filePath,
-        edits: edits.map((e) => ({ old_string: e?.oldString, new_string: e?.newString, replace_all: e?.replaceAll === true })),
+        edits: edits.map((e) => ({
+          old_string: e?.oldString,
+          new_string: e?.newString,
+          replace_all: e?.replaceAll === true,
+        })),
       });
     }
     case "apply_patch":

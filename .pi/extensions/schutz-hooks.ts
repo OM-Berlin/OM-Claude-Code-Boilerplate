@@ -45,7 +45,12 @@ const MAX_BYTES = 32 * 1024;
 const TIMEOUT_MS = 10000;
 
 // Ordner, in denen bash.exe ein Starter für WSL ist (versteht keine Windows-Pfade).
-const WSL_DIRS = ["\\windows\\system32", "\\windows\\sysnative", "\\windows\\syswow64", "\\windowsapps"];
+const WSL_DIRS = [
+  "\\windows\\system32",
+  "\\windows\\sysnative",
+  "\\windows\\syswow64",
+  "\\windowsapps",
+];
 
 type Env = Record<string, string | undefined>;
 
@@ -58,7 +63,11 @@ export function findBash(
 ): string | undefined {
   if (platform !== "win32") return "bash";
   const candidates: string[] = [];
-  const bases = [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA ? win32.join(env.LOCALAPPDATA, "Programs") : undefined];
+  const bases = [
+    env.ProgramFiles,
+    env["ProgramFiles(x86)"],
+    env.LOCALAPPDATA ? win32.join(env.LOCALAPPDATA, "Programs") : undefined,
+  ];
   for (const base of bases) if (base) candidates.push(win32.join(base, "Git", "bin", "bash.exe"));
   const dirs = (env.PATH ?? env.Path ?? "").split(";").filter(Boolean);
   for (const dir of dirs) {
@@ -69,7 +78,15 @@ export function findBash(
   }
   for (const candidate of candidates) if (exists(candidate)) return candidate;
   for (const dir of dirs) {
-    if (WSL_DIRS.some((wsl) => dir.toLowerCase().replace(/[\\/]+$/, "").endsWith(wsl))) continue;
+    if (
+      WSL_DIRS.some((wsl) =>
+        dir
+          .toLowerCase()
+          .replace(/[\\/]+$/, "")
+          .endsWith(wsl),
+      )
+    )
+      continue;
     const candidate = win32.join(dir, "bash.exe");
     if (exists(candidate)) return candidate;
   }
@@ -78,7 +95,10 @@ export function findBash(
 
 // Sucht bash beim ersten Aufruf und merkt sich das Ergebnis. Fehlt bash, gibt es genau
 // eine Meldung; die Aufrufe laufen dann ungeprüft weiter (die Sperre ist nicht aktiv).
-export function makeBashResolver(find: () => string | undefined = findBash, log: (msg: string) => void = console.error) {
+export function makeBashResolver(
+  find: () => string | undefined = findBash,
+  log: (msg: string) => void = console.error,
+) {
   let searched = false;
   let found: string | undefined;
   return () => {
@@ -86,7 +106,9 @@ export function makeBashResolver(find: () => string | undefined = findBash, log:
       searched = true;
       found = find();
       if (!found) {
-        log("schutz-hooks: Git Bash wurde nicht gefunden, die Sperre gefährlicher Befehle ist nicht aktiv. Installieren Sie Git für Windows (es bringt Git Bash mit) und starten Sie Pi neu.");
+        log(
+          "schutz-hooks: Git Bash wurde nicht gefunden, die Sperre gefährlicher Befehle ist nicht aktiv. Installieren Sie Git für Windows (es bringt Git Bash mit) und starten Sie Pi neu.",
+        );
       }
     }
     return found;
@@ -100,14 +122,20 @@ const resolveBash = makeBashResolver();
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
 export function normalizeWindowsShellPath(filePath: string): string {
-  if (!filePath.startsWith("/") || filePath.startsWith("//") || filePath.includes("\\")) return filePath;
+  if (!filePath.startsWith("/") || filePath.startsWith("//") || filePath.includes("\\"))
+    return filePath;
   const match = filePath.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i);
   if (!match) return filePath;
   const suffix = match[2]?.replaceAll("/", "\\");
   return `${match[1].toUpperCase()}:\\${suffix ?? ""}`;
 }
 
-type PathOpts = { normalizeUnicodeSpaces?: boolean; stripAtPrefix?: boolean; platform?: string; home?: string };
+type PathOpts = {
+  normalizeUnicodeSpaces?: boolean;
+  stripAtPrefix?: boolean;
+  platform?: string;
+  home?: string;
+};
 
 export function piNormalize(input: string, o: PathOpts = {}): string {
   const platform = o.platform ?? process.platform;
@@ -117,7 +145,8 @@ export function piNormalize(input: string, o: PathOpts = {}): string {
   if (platform === "win32") n = normalizeWindowsShellPath(n);
   const home = o.home ?? homedir();
   if (n === "~") return home;
-  if (n.startsWith("~/") || (platform === "win32" && n.startsWith("~\\"))) return join(home, n.slice(2));
+  if (n.startsWith("~/") || (platform === "win32" && n.startsWith("~\\")))
+    return join(home, n.slice(2));
   if (/^file:\/\//.test(n)) return fileURLToPath(n);
   return n;
 }
@@ -139,7 +168,11 @@ function fileExists(p: string): boolean {
 }
 
 // resolveReadPath(path, cwd) aus Pi: read probiert zusätzlich Schreibweisen von macOS.
-export function piReadPath(input: string, cwd: string, exists: (p: string) => boolean = fileExists): string {
+export function piReadPath(
+  input: string,
+  cwd: string,
+  exists: (p: string) => boolean = fileExists,
+): string {
   const resolved = piResolve(input, cwd);
   if (exists(resolved)) return resolved;
   const amPm = resolved.replace(/ (AM|PM)\./gi, "\u202F$1.");
@@ -153,20 +186,31 @@ export function piReadPath(input: string, cwd: string, exists: (p: string) => bo
   return resolved;
 }
 
-export function claudePayload(toolName: string, input: Record<string, unknown>, cwd: string = process.cwd()): string | undefined {
+export function claudePayload(
+  toolName: string,
+  input: Record<string, unknown>,
+  cwd: string = process.cwd(),
+): string | undefined {
   if (!input) return undefined;
   if (toolName === "grep") {
     // Pfad und Dateimuster (glob) prüft der Hook beide, etwa glob ".env*".
     const toolInput: Record<string, string> = {};
     if (typeof input.path === "string") toolInput.path = piResolve(input.path, cwd);
     if (typeof input.glob === "string") toolInput.glob = input.glob;
-    return Object.keys(toolInput).length ? JSON.stringify({ tool_name: "Grep", tool_input: toolInput }) : undefined;
+    return Object.keys(toolInput).length
+      ? JSON.stringify({ tool_name: "Grep", tool_input: toolInput })
+      : undefined;
   }
   if (toolName === "bash" || toolName === "powershell") {
-    return typeof input.command === "string" ? JSON.stringify({ tool_name: "Bash", tool_input: { command: input.command } }) : undefined;
+    return typeof input.command === "string"
+      ? JSON.stringify({ tool_name: "Bash", tool_input: { command: input.command } })
+      : undefined;
   }
   if (toolName === "read" && typeof input.path === "string") {
-    return JSON.stringify({ tool_name: "Read", tool_input: { file_path: piReadPath(input.path, cwd) } });
+    return JSON.stringify({
+      tool_name: "Read",
+      tool_input: { file_path: piReadPath(input.path, cwd) },
+    });
   }
   return undefined;
 }
@@ -183,20 +227,31 @@ function piEdits(input: Record<string, unknown>): unknown[] {
   }
   if (edits && typeof edits === "object" && !Array.isArray(edits)) edits = [edits];
   const list: unknown[] = Array.isArray(edits) ? [...edits] : [];
-  if (typeof input.oldText === "string" && typeof input.newText === "string") list.push({ oldText: input.oldText, newText: input.newText });
-  return list.map((e: any) => (e && typeof e === "object" ? { old_string: e.oldText, new_string: e.newText } : e));
+  if (typeof input.oldText === "string" && typeof input.newText === "string")
+    list.push({ oldText: input.oldText, newText: input.newText });
+  return list.map((e: any) =>
+    e && typeof e === "object" ? { old_string: e.oldText, new_string: e.newText } : e,
+  );
 }
 
 // Welcher Hook prüft den Aufruf, und mit welchem JSON (wie bei Claude Code)? Sonst undefined.
-export function hookCall(toolName: string, input: Record<string, unknown>, cwd: string): { hook: string; payload: string } | undefined {
+export function hookCall(
+  toolName: string,
+  input: Record<string, unknown>,
+  cwd: string,
+): { hook: string; payload: string } | undefined {
   if ((toolName === "write" || toolName === "edit") && input && typeof input.path === "string") {
     // Absoluter Pfad genau wie Pi ihn auflöst (H1: @, ~, file://, /c/... dürfen nichts umgehen).
     const file_path = piResolve(input.path, cwd);
-    const toolInput = toolName === "write"
-      ? { file_path, content: input.content }
-      : { file_path, edits: piEdits(input) };
+    const toolInput =
+      toolName === "write"
+        ? { file_path, content: input.content }
+        : { file_path, edits: piEdits(input) };
     const tool_name = toolName === "write" ? "Write" : "PiEdit";
-    return { hook: LOG_HOOK, payload: JSON.stringify({ tool_name, cwd: resolve(cwd), tool_input: toolInput }) };
+    return {
+      hook: LOG_HOOK,
+      payload: JSON.stringify({ tool_name, cwd: resolve(cwd), tool_input: toolInput }),
+    };
   }
   const payload = claudePayload(toolName, input, cwd);
   return payload ? { hook: HOOK, payload } : undefined;
@@ -218,7 +273,12 @@ export function hookPath(root: string, hook: string = HOOK): string {
 type Deps = { bash?: () => string | undefined; spawn?: typeof spawnSync };
 
 // Gibt den Grund zurück, wenn der Hook sperrt, sonst undefined.
-export function check(cwd: string, toolName: string, input: Record<string, unknown>, deps: Deps = {}): string | undefined {
+export function check(
+  cwd: string,
+  toolName: string,
+  input: Record<string, unknown>,
+  deps: Deps = {},
+): string | undefined {
   let call: { hook: string; payload: string } | undefined;
   try {
     call = hookCall(toolName, input, cwd);

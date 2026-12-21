@@ -325,20 +325,20 @@ maske() {
   case "$s" in *"$geheim"*) bad "Maskierung $name: Modelleingabe" "$s" ;; *"[ENTFERNT]"*) ok ;; *) bad "Maskierung $name: Modelleingabe ohne [ENTFERNT]" "$s" ;; esac
   case "$l" in *"$geheim"*) bad "Maskierung $name: Tageslog" "$l" ;; *"[ENTFERNT]"*) ok ;; *) bad "Maskierung $name: Tageslog ohne [ENTFERNT]" "$l" ;; esac
 }
-AIZA="AI""zaGEHEIMneun0123456789012345678901234"  # gitleaks:allow
+AIZA="AI""zaGEHEIMneun0123456789012345678901234"
 maske "env OPENAI_API_KEY" "OPENAI_API_KEY=GEHEIMeins111" GEHEIMeins111
 maske "env AWS_SECRET_ACCESS_KEY" "AWS_SECRET_ACCESS_KEY=GEHEIMzwei222" GEHEIMzwei222
 maske "env DB_PASSWORD" "DB_PASSWORD=GEHEIMdrei333" GEHEIMdrei333
 maske "env GITHUB_TOKEN" "GITHUB_TOKEN=GEHEIMvier444" GEHEIMvier444
 maske "client_secret" "client_secret=GEHEIMfuenf555" GEHEIMfuenf555
 maske "export mit Leerzeichen" "export STRIPE_KEY = GEHEIMfuenfb55" GEHEIMfuenfb55
-maske "sk_live_" "Stripe sk_live""_GEHEIMsechs66 aktiv" GEHEIMsechs66  # gitleaks:allow
-maske "sk_test_" "Stripe sk_test""_GEHEIMsechsb6 aktiv" GEHEIMsechsb6  # gitleaks:allow
+maske "sk_live_" "Stripe sk_live""_GEHEIMsechs66 aktiv" GEHEIMsechs66
+maske "sk_test_" "Stripe sk_test""_GEHEIMsechsb6 aktiv" GEHEIMsechsb6
 maske "sk-ant-" "Schlüssel sk-ant""-GEHEIMacht88 hier" GEHEIMacht88
 maske "AIza" "Google $AIZA hier" GEHEIMneun
-maske "JWT" "Token eyJhbGciOiJIUzI1NiJ9"".eyJzdWIiOiJHRUhFSU0ifQ.GEHEIMzehnSig hier" GEHEIMzehnSig  # gitleaks:allow
+maske "JWT" "Token eyJhbGciOiJIUzI1NiJ9"".eyJzdWIiOiJHRUhFSU0ifQ.GEHEIMzehnSig hier" GEHEIMzehnSig
 maske "URL mit Zugangsdaten" "postgres://admin:GEHEIMelf11@db.example.invalid/x" GEHEIMelf11
-maske "glpat-" "GitLab glpat""-GEHEIMzwoelf12345678 hier" GEHEIMzwoelf  # gitleaks:allow
+maske "glpat-" "GitLab glpat""-GEHEIMzwoelf12345678 hier" GEHEIMzwoelf
 maske "hf_" "Hugging hf""_GEHEIMdreizehn1234567 hier" GEHEIMdreizehn
 maske "npm_" "npm npm""_GEHEIMvierzehn123456 hier" GEHEIMvierzehn
 maske "xoxe-" "Slack xoxe""-GEHEIM15-abcdef hier" GEHEIM15
@@ -348,8 +348,8 @@ maske "Passwort lautet" "Das Passwort lautet GEHEIMachtzehn18" GEHEIMachtzehn18
 maske "Passwort ist" "Das Passwort ist GEHEIMneunzehn19" GEHEIMneunzehn19
 maske "JSON mit escaptem Anführungszeichen" '{"password": "ab\"GEHEIM20"}' GEHEIM20
 maske "URL ohne Nutzer (redis)" "redis://:GEHEIMr21@cache.example.invalid:6379" GEHEIMr21
-maske "curl -u" "curl -u admin:GEHEIMc22 https://api.example.invalid" GEHEIMc22  # gitleaks:allow
-maske "curl --user=" "curl --user=admin:GEHEIMc23 https://api.example.invalid" GEHEIMc23  # gitleaks:allow
+maske "curl -u" "curl -u admin"":"GEHEIMc22 https://api.example.invalid" GEHEIMc22
+maske "curl --user=" "curl --user=admin"":"GEHEIMc23 https://api.example.invalid" GEHEIMc23
 maske "Slack-Webhook" "https://hooks.slack.com/services/T0000/B0000/GEHEIMs24abc" GEHEIMs24
 maske "Passwort für den Server lautet" "Das Passwort für den Server lautet GEHEIMp25" GEHEIMp25
 maske "Passwort ist in Anführungszeichen" 'Das Passwort ist "Sommer NACHLEER26" ok' NACHLEER26
@@ -362,7 +362,7 @@ spec = importlib.util.spec_from_file_location("sf", sys.argv[1])
 sf = importlib.util.module_from_spec(spec); spec.loader.exec_module(sf)
 langsam = []
 for einheit in ("_key", "a.", "x-", "eyJa.", "a:", "KEY=\"", "Passwort ", "-u a:", "a://", "\\\"",
-                "-----BEGIN RSA PRIVATE " "KEY-----\n", "Passwort für ", "Passwort ist \""):  # gitleaks:allow
+                "-----BEGIN RSA PRIVATE " "KEY-----\n", "Passwort für ", "Passwort ist \""):
     t = einheit * (200000 // len(einheit))
     t0 = time.monotonic(); sf.maskieren(t); dt = time.monotonic() - t0
     if dt >= 1.0:
