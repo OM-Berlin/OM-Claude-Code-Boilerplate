@@ -42,12 +42,14 @@ def mcp_sends(tool: str, args: dict) -> bool:
                 return True
     if re.search(r"_(?:create|update|save)_(?:reply|forward)_draft$", name):
         return False
+    if name.endswith(("_get_send_as", "_list_send_as")):
+        return False
     return bool(VERB.search(name) or name.endswith(("_sendemail", "_sendmessage")))
 
 
 # --- Shell: vocabulary -----------------------------------------------------------
 MAIL_ROUTE = re.compile(
-    r"gws|gmail|smtp|imap|sendmail|msmtp|swaks|spark|zoho|outlook|osascript"
+    r"send-email|sendgrid|mailgun|resend\.com|gws|gmail|smtp|imap|sendmail|msmtp|swaks|spark|zoho|outlook|osascript"
     r"|(?-i:\b(?:mailx?|mutt|neomutt|himalaya|s-nail)\b)",
     re.IGNORECASE,
 )
@@ -90,6 +92,9 @@ CURL_SMTP = re.compile(r"smtps?://|--mail-rcpt\b|--mail-from\b", re.IGNORECASE)
 # REST send endpoints of Gmail and Microsoft Graph.
 MAIL_API = re.compile(
     r"googleapis\.com/\S*gmail/\S*(?:messages|drafts)/send\b"
+    r"|api(?:\.eu)?\.sendgrid\.com/v3/mail/send\b"
+    r"|api\.resend\.com/emails(?:/batch)?(?:[?#\s]|$)"
+    r"|api(?:\.eu)?\.mailgun\.net/v3/[^/\s]+/messages(?:\.mime)?\b"
     r"|graph\.microsoft\.com/\S*/(?:sendMail|send|reply|replyAll|forward)\b",
     re.IGNORECASE,
 )
@@ -563,6 +568,17 @@ class Scan:
                     break
                 inner.append(word)
             return self.words_send(inner, depth)
+        if name in {"git-send-email", "git-send-email.exe"}:
+            return True
+        if name in {"git", "git.exe"}:
+            skip = False
+            for arg in args:
+                if skip:
+                    skip = False
+                elif arg in {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}:
+                    skip = True
+                elif not arg.startswith("-"):
+                    return arg == "send-email"
         if name in DATA_PROGRAMS:
             return False
         if name in {"tmux", "screen"}:
@@ -633,7 +649,7 @@ class Scan:
         if name in MAIL_CLIENTS:
             return args != ["--help"]
         if name in {"mail", "mailx"}:
-            return bool(re.search(r"(?:^|\s)-s\b|@", rest))
+            return args not in (["-H"], ["-e"], ["--help"], ["--version"])
         if name == "himalaya":
             return bool(re.search(r"\b(send|reply|forward|write)\b", rest))
         if name in {"curl", "wget", "http", "https", "xh"} and (CURL_SMTP.search(rest) or MAIL_API.search(rest)):

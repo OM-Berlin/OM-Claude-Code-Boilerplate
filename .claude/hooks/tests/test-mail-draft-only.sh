@@ -36,6 +36,9 @@ deny = [
     ("Bash", {"command": ["bash", "-lc", "gws gmail +reply-all"]}),
 ]
 deny.extend(("Bash", {"command": command}) for command in [
+    "mail root", "mailx localuser", "git send-email patch", "git-send-email patch",
+    "git -C repo send-email patch", "curl -X POST https://api.sendgrid.com/v3/mail/send",
+    "curl -X POST https://api.resend.com/emails", "curl -X POST https://api.mailgun.net/v3/example.org/messages",
     "sendmail -h 3 -t", "spark action reply", "gws.exe gmail +send",
     "gws gmail +send", "gws gmail +forward", "gws gmail users messages send --draft",
     "gws gmail +send --subject --draft", "gws gmail +send --draft=false",
@@ -47,6 +50,8 @@ deny.extend(("Bash", {"command": command}) for command in [
     "node -e 'gmail.users.messages.send({})'", "sh <<EOF\ngws gmail +send\nEOF",
 ])
 allow = [
+    ("mcp__gmail__get_send_as", {}), ("mcp__gmail__list_send_as", {}),
+    ("Bash", {"command": "git grep send-email"}), ("Bash", {"command": "mail -H"}),
     ("mcp__gmail__create_draft", {"body": "send_message"}),
     ("mcp__gmail__create_reply_draft", {}),
     ("mcp__gmail__list_messages", {}),
