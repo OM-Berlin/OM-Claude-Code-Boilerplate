@@ -39,6 +39,17 @@ with tempfile.TemporaryDirectory() as work:
         def logs():
             return "".join(p.read_text() for p in Path("brainstorms/tageslog").glob("*.md"))
         block = "block" if codex else "continue"
+        previous = logs()
+        fire("PostToolUse", "Bash" if codex else "run_command")
+        assert fire() != block and logs() == previous
+        fire("PostToolUse", "Bash" if codex else "run_command")
+        if codex:
+            fire("PostToolUse", "apply_patch", tool_input={"command":"*** Delete File: src/app.py"})
+        else:
+            edit()
+        assert fire() == block
+        fire(stop_hook_active=True, continuationActive=True)
+        assert "1 Shellaufruf" in logs()[len(previous):]
         start = logs()
         edit()
         assert fire(session="other") != block

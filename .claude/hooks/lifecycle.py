@@ -16,7 +16,7 @@ from pathlib import Path
 
 CODE = set("py js mjs cjs ts tsx jsx sh bash zsh rb go rs php java kt swift c cc cpp h cs lua sql ps1".split())
 DOC = {"md", "mdx", "txt", "json", "css", "html", "yaml", "yml"}
-PATCH = re.compile(r"^\*\*\* (?:Update File|Add File|Move to): (.+)$", re.M)
+PATCH = re.compile(r"^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$", re.M)
 LIMIT = 5
 REASON = ("Run-Gate: Nach der Codeänderung fehlt ein Shellaufruf. "
           "Führe den Code oder einen passenden Test aus und zeige die Ausgabe. "
@@ -139,16 +139,17 @@ def handle(event, codex, kind, path, config):
         if event.get("error") or not (gate or flush):
             return
         if codex and state.get("turn") != turn:
-            if path.exists() and flush:
+            if path.exists() and flush and (state["edits"] or state["docs"]):
                 append(state, "Codex", "PostToolUse")
             if path.exists():
                 path.unlink()
             state = {"docs": 0, "shell": 0, "edits": 0, "pending": False, "files": [], "turn": turn}
         record(state, event, codex, flush)
-        if state["edits"] or state["docs"]:
+        if state["edits"] or state["docs"] or state["shell"]:
             path.write_text(json.dumps(state), encoding="utf-8")
         return
     if not state["edits"] and not state["docs"]:
+        path.unlink(missing_ok=True)
         return
     normal = state.get("turn") == turn if codex else event.get("terminationReason") in ("NO_TOOL_CALL", "TERMINAL_STEP_TYPE")
     active = event.get("stop_hook_active") if codex else event.get("continuationActive") or event.get("executionNum")
